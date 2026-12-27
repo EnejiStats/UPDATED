@@ -205,7 +205,7 @@ async def _aliases(fixture, requested=""):
     return keys - {""}
 
 def _shape(doc, source, side=None):
-    """The fixture fields templates/matchday-lineup.html consumes."""
+    """The fixture fields the club dashboard Matchday Lineup view consumes."""
     # Public fixture metadata only. Never expose internal personnel assignments,
     # request references, actors, or either club's private squad/lineup payload.
     public_fields = ("_id", "venue_id", "venue_name", "venue_address", "venue_detailed_address",

@@ -79,3 +79,55 @@ Same FastAPI backend, same database, same addresses.
 - Names are no longer sent to ui-avatars.com; initials are drawn locally.
 - Logo path fixed (eneji-stats-branding.png); keyboard and screen-reader support for tabs, menus,
   dialogs, switches and the payment window; phone layout without sideways scrolling.
+
+# Club Dashboard rebuild
+
+The Club Dashboard was rebuilt the same way as the Player Dashboard: a self-contained
+Preact + TypeScript app in `backend/frontend-src/dashboards/club/` (own components, state, API
+client and styles; nothing shared with the player folder). Same FastAPI backend, same database,
+same addresses. Build with `npm run build` in `backend/` (each dashboard is built on its own into
+`static/dist/dashboards/<role>/`, then the manifests are merged).
+
+## Removed (no longer used by the deployed dashboard)
+- static/club-dashboard/ (iframe tab pages, the 2,977-line club-dashboard.js, shell files).
+- templates/matchday-lineup.html – now the Matchday Lineup view inside Match Centre.
+  /club/matchday-lineup, /club-dashboard-stats, -squad and -operations redirect to the matching tab.
+- The 1,776-line inline script in templates/club-dashboard.html – replaced by a thin shell.
+
+## Server (backend/app)
+- club_dashboard_routes.py
+  - GET /club/{uid}/squad returns complete player cards: registered position and other positions,
+    position group, photo, nationality, age (only when the player shows it), height, weight, foot,
+    level, contact, verification, status, date joined and season statistics with recent matches.
+    `?include_stats=false` skips the statistics (used by the lineup and pick lists).
+  - New PATCH /club/{uid}/profile (nickname, contacts, website, jersey colour, bio).
+  - New POST / DELETE /club/{uid}/media/photos – photos were kept only in the browser before.
+  - New GET /support/tickets and GET /support/chat/{ticket_id} – the support chat was simulated
+    in the browser; tickets and messages are now read from the server.
+  - Club search: category and badge are filled from whichever field stores them, text is searched
+    literally (a "(" in a name broke the search), club IDs in the ES-… format match exactly.
+  - Profile no longer returns the liveness token; badge upload checks type and size.
+  - Wing backs are grouped with defenders and attacking midfielders with midfielders.
+- main.py: /club-dashboard serves the new shell; legacy club addresses redirect.
+
+## Dashboard fixes
+- Match requests follow the server's rules: each club chooses and pays for its own stats request
+  (Club + Players, Players Only, Club Only, No Stats) with 6–26 players where players are included.
+  The old form never sent the player count, so every "Club + Players" request was rejected.
+  Costs come from /match-requests/quote (request or acceptance fee included) on send, counter and accept.
+- The other club's phone number can be shown after acceptance (it stayed masked with no way to reveal it).
+- Stats Tracking quote names the match, so player places already paid for with the match request
+  are credited instead of being charged twice.
+- Pop-ups stack correctly (the token confirmation opened behind the request form).
+- Token history shows spent tokens with a minus sign (they were shown as "+").
+- Browser confirm() boxes replaced with dashboard dialogs; Download PNG no longer shares instead of downloading.
+- Print (branded header/footer), Copy Link, Share PNG and Download PNG on Profile and Stats;
+  Print Squad and Download CSV on Squad.
+
+## Tests
+- backend/tests/test_club_squad_groups.py – position groups, club search category, stats-choice limits.
+  Run from backend/: `python -m unittest discover -s tests`
+
+## Needs your settings
+- Club photo and badge uploads use the same Cloudinary storage as before; without those keys the
+  server answers "File storage service not configured".

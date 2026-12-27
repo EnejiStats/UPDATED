@@ -1766,7 +1766,8 @@ async def get_club_profile(uid: str, request: Request):
 
         doc = MongoSerializer.serialize_document(club)
         # Strip sensitive fields
-        doc.pop("password", None)
+        for secret in ("password", "password_hash", "hashed_password", "hashed_pw", "liveness_token"):
+            doc.pop(secret, None)
         return MongoJSONResponse(doc)
     except HTTPException:
         raise
@@ -2666,88 +2667,239 @@ async def get_received_match_requests(uid: str, request: Request):
 # 17. SQUAD
 # ============================================================
 
+_SQUAD_BLOCKED_STATES = {"inactive", "suspended", "released", "deleted", "blocked", "archived"}
+_SQUAD_STATS_TTL_SECONDS = 120
+_SQUAD_STATS_CACHE: Dict[str, Any] = {}
+_SQUAD_STAT_KEYS = (
+    "goals", "assists", "shots", "shots_on_target", "key_passes", "successful_short_passes",
+    "successful_long_passes", "successful_dribbles", "successful_crosses", "tackles_won", "interceptions",
+    "clearances", "blocks", "recoveries", "aerial_duels_won", "saves", "goals_conceded", "clean_sheets",
+    "penalty_saves", "yellow_cards", "red_cards", "fouls_committed",
+)
+
+
+def _squad_first(doc: Optional[dict], *keys: str) -> Any:
+    for key in keys:
+        value = (doc or {}).get(key)
+        if value not in (None, "", [], {}):
+            return value
+    return ""
+
+
+def _squad_position_group(position: Any) -> str:
+    """Goalkeeper / Defender / Midfielder / Attacker / Other, from codes or full position names."""
+    p = " ".join(str(position or "").upper().replace("_", " ").replace("-", " ").split())
+    if not p:
+        return "Other"
+    if p in {"GK", "G", "GOALIE"} or "KEEPER" in p:
+        return "Goalkeeper"
+    # Midfield and defence first: "Attacking Midfielder" is a midfielder, "Left Wing Back" a defender.
+    if p in {"CM", "CDM", "CAM", "DM", "AM", "LM", "RM", "LCM", "RCM", "MID"} or "MIDFIELD" in p:
+        return "Midfielder"
+    if p in {"CB", "LB", "RB", "LWB", "RWB", "LCB", "RCB", "SW", "D"} or any(w in p for w in ("BACK", "DEFEN", "SWEEPER")):
+        return "Defender"
+    if p in {"ST", "CF", "SS", "LW", "RW", "F", "FW", "LS", "RS"} or any(w in p for w in ("FORWARD", "STRIKER", "WINGER", "WING", "ATTACK")):
+        return "Attacker"
+    return "Other"
+
+
+def _squad_age(dob: Any) -> Optional[int]:
+    try:
+        born = datetime.fromisoformat(str(dob)[:10])
+    except (TypeError, ValueError):
+        return None
+    today = datetime.now(timezone.utc)
+    age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+    return age if 0 < age < 80 else None
+
+
+def _squad_card(player: Optional[dict], entry: Optional[dict]) -> dict:
+    """One squad card. Registered profile data wins; the club's own squad entry fills what it adds
+    (shirt number, squad status). Passwords, tokens and verification artefacts are never read."""
+    player, entry = player or {}, entry or {}
+    first = str(_squad_first(player, "first_name", "firstName") or "").strip()
+    last = str(_squad_first(player, "last_name", "lastName") or "").strip()
+    full = str(
+        _squad_first(player, "full_name", "name")
+        or " ".join(part for part in (first, last) if part)
+        or _squad_first(entry, "full_name", "name", "player_name")
+        or ""
+    ).strip()
+    position = str(
+        _squad_first(entry, "position")
+        or _squad_first(player, "preferred_position", "preferredPosition", "position")
+        or ""
+    ).strip()
+    secondary = _squad_first(player, "secondary_positions", "secondaryPositions") or []
+    if not isinstance(secondary, list):
+        secondary = [secondary]
+    secondary = [str(v).strip() for v in secondary if str(v or "").strip() and str(v).strip().lower() != position.lower()]
+    dob_visible = player.get("dob_visible") is not False
+    dob = str(_squad_first(player, "dob", "date_of_birth") or _squad_first(entry, "date_of_birth", "dob") or "")[:10]
+    state = str(_squad_first(entry, "status") or _squad_first(player, "status") or "active").strip().lower()
+    availability = str(_squad_first(entry, "availability") or _squad_first(player, "availability") or "").strip().lower()
+    pid = str(
+        _squad_first(player, "player_id", "user_id") or _squad_first(entry, "player_id", "user_id", "id", "_id")
+        or player.get("_id") or ""
+    )
+    return {
+        "player_id": pid,
+        "first_name": first, "last_name": last, "full_name": full, "name": full,
+        "position": position, "secondary_positions": secondary,
+        "position_category": str(_squad_first(player, "position_category") or ""),
+        "position_group": _squad_position_group(position),
+        "jersey_number": _squad_first(entry, "jersey_number", "shirt_number") or _squad_first(player, "jersey_number", "shirt_number"),
+        "photo_url": str(_squad_first(player, "photo_url", "profile_photo", "profile_image", "photo", "avatar")
+                         or _squad_first(entry, "photo_url", "photo") or ""),
+        "nationality": str(_squad_first(player, "nationality", "country") or _squad_first(entry, "nationality") or ""),
+        "dob_visible": dob_visible,
+        "date_of_birth": dob if dob_visible else "",
+        "age": _squad_age(dob) if dob_visible else None,
+        "gender": str(_squad_first(player, "gender") or ""),
+        "height": _squad_first(player, "height"),
+        "weight": _squad_first(player, "weight"),
+        "preferred_foot": str(_squad_first(player, "preferred_foot", "dominant_foot", "dominantFoot") or ""),
+        "player_level": str(_squad_first(player, "player_level", "playing_category", "category", "level") or ""),
+        "state": str(_squad_first(player, "state") or ""),
+        "email": str(_squad_first(player, "email") or _squad_first(entry, "email") or ""),
+        "phone": str(_squad_first(player, "phone", "contact_phone") or _squad_first(entry, "phone") or ""),
+        "whatsapp": str(_squad_first(player, "whatsapp") or ""),
+        "is_verified": bool(player.get("is_verified") or player.get("verified")),
+        "status": state or "active",
+        "availability": availability,
+        "agent_name": str(_squad_first(player, "agent_name") or ""),
+        "has_agent": bool(_squad_first(player, "agent_id", "current_agent_id", "agent_name")),
+        "joined_at": _squad_first(player, "created_at", "registered_at") or _squad_first(entry, "added_at", "joined_at"),
+        "source": "registered" if player else "squad_list",
+    }
+
+
+async def _squad_player_season(pid: str, player: dict) -> Optional[dict]:
+    """Season totals for one squad player from the same approved match records the Player Dashboard shows."""
+    try:
+        import player_dashboard_routes as _pdr
+        position = str(_squad_first(player, "preferred_position", "preferredPosition", "position") or "")
+        identity = _pdr._player_identity_values(player, extra=[pid])
+        matches = await _pdr._load_player_matches(pid, _pdr._pid(player), position, 60, identity_ids=identity)
+    except Exception as exc:  # stats are an enrichment: the squad list must still load
+        logger.warning(f"squad stats unavailable for {pid}: {exc}")
+        return None
+    totals: Dict[str, Any] = {key: 0 for key in _SQUAD_STAT_KEYS}
+    minutes, started, rating_sum, rated, recent = 0, 0, 0.0, 0, []
+    for match in matches:
+        stats = _pdr._dashboard_stats_for_position(match.get("stats"), position)
+        for key, value in stats.items():
+            number = _pdr._dashboard_numeric(value)
+            if number:
+                totals[key] = round(totals.get(key, 0) + number, 2)
+        played = _pdr._dashboard_numeric(match.get("minutes_played", 0))
+        minutes += played
+        state = str(match.get("player_status") or match.get("sub_status") or match.get("status") or "").lower()
+        if state in {"starting", "starter", "started", "full_match"}:
+            started += 1
+        score = match.get("performance_score")
+        if score:
+            rating_sum += float(score)
+            rated += 1
+        if len(recent) < 5:
+            recent.append({
+                "match_id": str(match.get("match_id") or match.get("_id") or ""),
+                "date": match.get("match_date") or match.get("date") or "",
+                "home_team": match.get("home_team") or "", "away_team": match.get("away_team") or "",
+                "home_score": match.get("home_score"), "away_score": match.get("away_score"),
+                "competition": match.get("competition") or match.get("match_type") or "",
+                "minutes_played": played, "performance_score": score,
+                "goals": stats.get("goals", 0), "assists": stats.get("assists", 0),
+            })
+    return {
+        **{key: value for key, value in totals.items() if value},
+        "matches_played": len(matches), "matches_started": started, "minutes_played": minutes,
+        "average_rating": round(rating_sum / rated, 2) if rated else None,
+        "last_match_date": recent[0]["date"] if recent else "",
+        "recent_matches": recent,
+    }
+
+
 @router.get("/club/{uid}/squad")
-async def get_club_squad(uid: str, request: Request):
+async def get_club_squad(uid: str, request: Request, include_stats: bool = True):
     """
-    Squad player list for the Squad tab.
+    Squad list for the Squad tab.
 
-    FIX: Two sources of squad membership are now merged:
+    Membership comes from two sources, merged and de-duplicated by player ID:
+      1. club_squads — players the club (or an admin) added to its squad list.
+      2. players     — players registered with this club's ID (club_id / current_club_id).
 
-    1. club_squads_collection — players explicitly added to the club's
-       squad document by an admin or via a squad-management flow.
-
-    2. players_collection — players who registered via /api/auth/register
-       with a club_id (or current_club_id) matching this club. auth.py
-       stores club_id on the player document but does NOT insert a record
-       into club_squads_collection, so these players were previously invisible
-       on the Squad tab.
-
-    Results from both sources are merged and deduplicated by player_id.
+    Every card is filled from the player's registered profile (name, position, level, age,
+    height, foot, nationality, contact, verification) so it always shows what the Player
+    Dashboard shows. Season totals come from the same approved match records the Player
+    Dashboard uses and are cached for two minutes per club.
     """
     try:
         current_user = await get_current_user(request)
         _require_auth(current_user, uid)
 
-        # ── Source 1: explicit squad document ────────────────
+        club = await _resolve_club(uid)
+        club_ids = sorted({str(v) for v in (uid, (club or {}).get("club_id"), (club or {}).get("user_id")) if v})
+
         squad_doc = await club_squads_collection.find_one(
-            {"$or": [{"club_id": uid}, {"user_id": uid}]}
+            {"$or": [{"club_id": {"$in": club_ids}}, {"user_id": {"$in": club_ids}}]}
         )
-        explicit_players: List[dict] = []
-        if squad_doc:
-            explicit_players = squad_doc.get("players") or squad_doc.get("squad") or []
+        entries: Dict[str, dict] = {}
+        order: List[str] = []
+        for item in ((squad_doc or {}).get("players") or (squad_doc or {}).get("squad") or []):
+            entry = item if isinstance(item, dict) else {"player_id": item}
+            pid = str(entry.get("player_id") or entry.get("user_id") or entry.get("id") or entry.get("_id") or "").strip()
+            if pid and pid not in entries:
+                entries[pid] = entry
+                order.append(pid)
 
-        # Build a set of already-known player_ids to use for deduplication
-        seen_player_ids: set = set()
-        for p in explicit_players:
-            pid = p.get("player_id") or p.get("_id") or p.get("id")
-            if pid:
-                seen_player_ids.add(str(pid))
-
-        # ── Source 2: players_collection (registered with club_id) ──
-        # Players who self-registered with this club's ID end up here
-        # but are never inserted into club_squads_collection.
-        affiliated_players: List[dict] = []
+        profiles: Dict[str, dict] = {}
         if players_collection is not None:
-            raw_affiliated = await players_collection.find(
-                {
-                    "$or": [
-                        {"club_id": uid},
-                        {"current_club_id": uid},
-                    ]
-                }
-            ).to_list(length=500)
+            clauses: List[dict] = [{"club_id": {"$in": club_ids}}, {"current_club_id": {"$in": club_ids}}]
+            if order:
+                clauses += [{"player_id": {"$in": order}}, {"user_id": {"$in": order}}]
+                oids = [ObjectId(v) for v in order if ObjectId.is_valid(v)]
+                if oids:
+                    clauses.append({"_id": {"$in": oids}})
+            async for doc in players_collection.find({"$or": clauses}).limit(1500):
+                keys = {str(doc.get(k)) for k in ("player_id", "user_id", "_id") if doc.get(k)}
+                listed = next((pid for pid in order if pid in keys), None)
+                pid = listed or str(doc.get("player_id") or doc.get("user_id") or doc.get("_id"))
+                if pid in profiles:
+                    continue
+                profiles[pid] = doc
+                if not listed:
+                    order.append(pid)
 
-            for p in raw_affiliated:
-                pid = p.get("player_id") or str(p.get("_id", ""))
-                if pid and pid not in seen_player_ids:
-                    seen_player_ids.add(pid)
-                    # Normalise to the same shape the frontend expects
-                    affiliated_players.append({
-                        "player_id":    pid,
-                        "full_name":    p.get("full_name") or p.get("name") or "",
-                        "name":         p.get("full_name") or p.get("name") or "",
-                        "position":     p.get("position") or p.get("preferred_position") or "",
-                        "jersey_number": p.get("jersey_number") or p.get("shirt_number") or "",
-                        "photo_url":    p.get("photo_url") or p.get("profile_image") or "",
-                        "nationality":  p.get("nationality") or "",
-                        "date_of_birth": p.get("date_of_birth") or p.get("dob") or "",
-                        "email":        p.get("email") or "",
-                        "phone":        p.get("phone") or p.get("contact_phone") or "",
-                        "status":       p.get("status") or "active",
-                        "source":       "registered",   # indicates self-registered player
-                    })
+        cards: List[dict] = []
+        for pid in order:
+            card = _squad_card(profiles.get(pid), entries.get(pid))
+            card["player_id"] = card["player_id"] or pid
+            if card["status"] in _SQUAD_BLOCKED_STATES and pid not in entries:
+                continue   # a released or archived registration is no longer a squad member
+            cards.append(card)
 
-        # ── Merge: explicit squad entries first, then affiliated ──
-        merged = list(explicit_players) + affiliated_players
+        if include_stats and cards:
+            cache = _SQUAD_STATS_CACHE.get(uid)
+            now = datetime.now(timezone.utc).timestamp()
+            wanted = {card["player_id"] for card in cards}
+            if not cache or now - cache["at"] > _SQUAD_STATS_TTL_SECONDS or not wanted <= set(cache["stats"]):
+                import asyncio
+                gate = asyncio.Semaphore(8)
 
-        serialized = MongoSerializer.serialize_value(merged)
-        # Frontend: setSquadPlayers(Array.isArray(v(squadData)) ? v(squadData) : v(squadData).squad || [])
-        # Checks .squad key explicitly — must be present.
-        return MongoJSONResponse({
-            "squad":   serialized,   # key the frontend checks
-            "players": serialized,   # alias for any other consumer
-            "total":   len(merged),
-        })
+                async def load(pid: str):
+                    async with gate:
+                        return pid, await _squad_player_season(pid, profiles.get(pid) or {"player_id": pid})
+
+                results = await asyncio.gather(*(load(card["player_id"]) for card in cards))
+                cache = {"at": now, "stats": dict(results)}
+                _SQUAD_STATS_CACHE[uid] = cache
+            for card in cards:
+                card["stats"] = cache["stats"].get(card["player_id"]) or {}
+                card["stats_available"] = cache["stats"].get(card["player_id"]) is not None
+
+        serialized = MongoSerializer.serialize_value(cards)
+        return MongoJSONResponse({"squad": serialized, "players": serialized, "total": len(cards)})
     except HTTPException:
         raise
     except Exception as e:
@@ -2764,7 +2916,7 @@ async def get_club_squad(uid: str, request: Request):
 
 
 # ============================================================
-# MATCHDAY SQUAD POOL — consumed by templates/matchday-lineup.html
+# MATCHDAY SQUAD POOL — consumed by the club dashboard Matchday Lineup view
 # One upserted squad-pool document per club and fixture.
 # ============================================================
 
@@ -2989,6 +3141,8 @@ async def upload_club_logo(
             raise HTTPException(status_code=400, detail="File must be an image")
 
         file_bytes = await photo.read()
+        if len(file_bytes) > 5 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="The badge image must be 5 MB or smaller")
         club_name  = club.get("club_name", uid).replace(" ", "_")[:30]
         public_id  = f"club_{uid}_{club_name}_badge"
 
@@ -4624,6 +4778,15 @@ async def cancel_club_stats_request(uid: str, reference_id: str, request: Reques
 # 26. CLUB SEARCH (for Match Request — find opponent clubs)
 # ============================================================
 
+def _club_search_category(club: Dict[str, Any]) -> str:
+    """Category label for a club search result, whichever field stores it."""
+    for key in ("club_category", "category", "club_level", "level", "team_category"):
+        value = str(club.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
 @router.get("/clubs/search")
 async def search_clubs(
     request: Request,
@@ -4685,13 +4848,17 @@ async def search_clubs(
 
         if q and len(q.strip()) >= 2:
             q_stripped = q.strip()
-            if q_stripped.upper().startswith("CL-"):
+            # Club IDs look like "ES-PC-00001" (legacy: "CL-..."); match them exactly.
+            if re.match(r"^(CL|ES)-[A-Z0-9-]+$", q_stripped.upper()):
                 query["club_id"] = q_stripped.upper()
             else:
+                # Escape the text so characters such as "(" or "+" in a club
+                # name are searched literally instead of breaking the query.
+                q_pattern = re.escape(q_stripped)
                 query["$or"] = [
-                    {"club_name":     {"$regex": q_stripped, "$options": "i"}},
-                    {"club_nickname": {"$regex": q_stripped, "$options": "i"}},
-                    {"address":       {"$regex": q_stripped, "$options": "i"}},
+                    {"club_name":     {"$regex": q_pattern, "$options": "i"}},
+                    {"club_nickname": {"$regex": q_pattern, "$options": "i"}},
+                    {"address":       {"$regex": q_pattern, "$options": "i"}},
                 ]
 
         if category:
@@ -4772,14 +4939,16 @@ async def search_clubs(
                         "club_id": c.get("club_id", ""),
                         "club_name": c.get("club_name", ""),
                         "name": c.get("club_name", ""),
-                        "category": c.get("category", ""),
-                        "club_category": c.get("club_category") or c.get("category", ""),
+                        "club_nickname": c.get("club_nickname", ""),
+                        "category": _club_search_category(c),
+                        "club_category": _club_search_category(c),
+                        "club_level": _club_search_category(c),
                         "state": c.get("state", "") or c.get("region", ""),
                         "lga": c.get("lga", ""),
                         "city": c.get("city", "") or c.get("town", ""),
                         "country": c.get("country", ""),
-                        "photo_url": c.get("photo_url", ""),
-                        "badge_url": c.get("badge_url") or c.get("logo_url", ""),
+                        "photo_url": c.get("photo_url") or c.get("badge_url") or c.get("logo_url") or "",
+                        "badge_url": c.get("badge_url") or c.get("logo_url") or c.get("photo_url") or "",
                         "home_ground": c.get("home_ground") or c.get("stadium", ""),
                         "primary_ground_id": c.get("primary_ground_id") or "",
                         "venue_id": c.get("primary_ground_id") or "",
@@ -6042,3 +6211,180 @@ async def send_support_chat_message(
 # ============================================================
 # 35. BANK TRANSFER RECEIPT UPLOAD  (Payment Wizard step 4)
 # ============================================================
+
+
+# ============================================================
+# 36. CLUB DASHBOARD (PREACT REBUILD) — PROFILE, GALLERY, SUPPORT
+# ============================================================
+
+class ClubProfileUpdateBody(BaseModel):
+    """Details a club may edit itself. Identity set at registration (name, level, ID, CAC) is not editable here."""
+    bio: Optional[str] = Field(default=None, max_length=3000)
+    club_nickname: Optional[str] = Field(default=None, max_length=80)
+    phone: Optional[str] = Field(default=None, max_length=24)
+    whatsapp: Optional[str] = Field(default=None, max_length=24)
+    club_email: Optional[str] = Field(default=None, max_length=160)
+    website: Optional[str] = Field(default=None, max_length=200)
+    jersey_color: Optional[str] = Field(default=None, max_length=60)
+
+
+@router.patch("/club/{uid}/profile")
+async def update_club_profile(uid: str, request: Request, body: ClubProfileUpdateBody):
+    """Save the club's own contact details, bio and default jersey colour."""
+    try:
+        current_user = await get_current_user(request)
+        _require_auth(current_user, uid)
+        club = await _resolve_club(uid)
+        if not club:
+            raise HTTPException(status_code=404, detail="Club not found")
+
+        changes = {key: str(value).strip() for key, value in body.dict(exclude_unset=True).items() if value is not None}
+        website = changes.get("website")
+        if website and not re.match(r"^https?://[^\s]+$", website, re.IGNORECASE):
+            raise HTTPException(status_code=422, detail="Website must start with http:// or https://")
+        email = changes.get("club_email")
+        if email and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            raise HTTPException(status_code=422, detail="Enter a valid club email address")
+        for key in ("phone", "whatsapp"):
+            if changes.get(key) and not re.match(r"^\+?[0-9][0-9\s()-]{6,22}$", changes[key]):
+                raise HTTPException(status_code=422, detail="Enter a valid phone number")
+        if not changes:
+            raise HTTPException(status_code=400, detail="Nothing to update")
+        if "phone" in changes:
+            changes["club_phone"] = changes["phone"]
+
+        await clubs_collection.update_one(
+            {"_id": club["_id"]}, {"$set": {**changes, "updated_at": MongoSerializer.now_utc()}}
+        )
+        fresh = MongoSerializer.serialize_document(await clubs_collection.find_one({"_id": club["_id"]}))
+        for secret in ("password", "password_hash", "hashed_password", "hashed_pw", "liveness_token"):
+            fresh.pop(secret, None)
+        return MongoJSONResponse({"ok": True, "club": fresh})
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"update_club_profile error: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+_CLUB_GALLERY_MAX_BYTES = 10 * 1024 * 1024
+_CLUB_PHOTO_MAX_BYTES = 5 * 1024 * 1024
+
+
+@router.post("/club/{uid}/media/photos")
+async def add_club_photo(uid: str, request: Request, photo: UploadFile = File(...)):
+    """Add one photo to the club gallery (stored with the club, visible on every device)."""
+    try:
+        current_user = await get_current_user(request)
+        _require_auth(current_user, uid)
+        club = await _resolve_club(uid)
+        if not club:
+            raise HTTPException(status_code=404, detail="Club not found")
+        if not (photo.content_type or "").startswith("image/"):
+            raise HTTPException(status_code=400, detail="File must be an image")
+        data = await photo.read()
+        if not data:
+            raise HTTPException(status_code=400, detail="The selected file is empty")
+        if len(data) > _CLUB_PHOTO_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="Each photo must be 5 MB or smaller")
+        used = sum(int(item.get("size") or 0) for item in (club.get("media_photos") or []) if isinstance(item, dict))
+        if used + len(data) > _CLUB_GALLERY_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="The 10 MB club gallery limit has been reached")
+
+        photo_id = uuid.uuid4().hex[:12]
+        url = await upload_to_cloudinary(
+            data, filename=photo.filename or "photo.jpg", folder="enejistats", resource_type="image",
+            public_id=f"club_{uid}_gallery_{photo_id}", user_type="club", file_category="gallery",
+        )
+        entry = {
+            "id": photo_id, "url": url, "name": (photo.filename or "Photo")[:120], "size": len(data),
+            "added_at": MongoSerializer.now_utc().isoformat(),
+        }
+        await clubs_collection.update_one(
+            {"_id": club["_id"]},
+            {"$push": {"media_photos": entry}, "$set": {"updated_at": MongoSerializer.now_utc()}},
+        )
+        return MongoJSONResponse({"ok": True, "photo": entry})
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"add_club_photo error: {e}")
+        raise HTTPException(status_code=502, detail="The photo could not be stored. Please try again.")
+
+
+@router.delete("/club/{uid}/media/photos/{photo_id}")
+async def delete_club_photo(uid: str, photo_id: str, request: Request):
+    """Remove one photo from the club gallery."""
+    try:
+        current_user = await get_current_user(request)
+        _require_auth(current_user, uid)
+        await clubs_collection.update_one(
+            _club_filter(uid),
+            {"$pull": {"media_photos": {"id": photo_id}}, "$set": {"updated_at": MongoSerializer.now_utc()}},
+        )
+        return MongoJSONResponse({"ok": True})
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"delete_club_photo error: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+def _support_owner_ids(current_user: dict) -> set:
+    return {str(current_user[k]) for k in ("_id", "user_id", "club_id", "unique_id") if current_user.get(k)}
+
+
+@router.get("/support/tickets")
+async def list_my_support_tickets(request: Request, limit: int = 20):
+    """The signed-in account's own support tickets, newest first."""
+    try:
+        current_user = await get_current_user(request)
+        mine = sorted(_support_owner_ids(current_user))
+        if not mine:
+            return MongoJSONResponse({"tickets": []})
+        limit = max(1, min(int(limit or 20), 50))
+        docs = await support_tickets_collection.find(
+            {"$or": [{"club_id": {"$in": mine}}, {"user_id": {"$in": mine}}]}
+        ).sort("updated_at", -1).limit(limit).to_list(length=limit)
+        return MongoJSONResponse({"tickets": MongoSerializer.serialize_documents(docs)})
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"list_my_support_tickets error: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.get("/support/chat/{ticket_id}")
+async def get_support_chat(ticket_id: str, request: Request):
+    """Messages of one of the signed-in account's tickets, oldest first (club and support replies)."""
+    try:
+        current_user = await get_current_user(request)
+        ticket = await support_tickets_collection.find_one({"ticket_id": ticket_id})
+        role = str(current_user.get("role") or "").lower()
+        owned = bool(ticket) and bool(
+            _support_owner_ids(current_user) & {str(ticket[k]) for k in ("user_id", "club_id") if ticket.get(k)}
+        )
+        if not ticket or (role not in {"admin", "supervisor"} and not owned):
+            raise HTTPException(status_code=404, detail="Support ticket not found")
+        rows = await support_messages_collection.find({"ticket_id": ticket_id}).sort("created_at", 1).to_list(length=500)
+        own_ids = _support_owner_ids(current_user)
+        messages = []
+        for row in rows:
+            sender_role = str(row.get("sender_type") or row.get("sender_role") or "").lower()
+            messages.append({
+                "id": str(row.get("_id")),
+                "text": row.get("text") or row.get("content") or "",
+                "sender": "me" if str(row.get("sender_id")) in own_ids else "support",
+                "sender_role": sender_role,
+                "sender_name": row.get("sender_name") or "",
+                "created_at": row.get("created_at"),
+            })
+        return MongoJSONResponse(MongoSerializer.serialize_value({
+            "ticket": {k: ticket.get(k) for k in ("ticket_id", "reason", "status", "created_at", "updated_at")},
+            "messages": messages,
+        }))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"get_support_chat error: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")

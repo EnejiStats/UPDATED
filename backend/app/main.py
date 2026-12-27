@@ -3650,15 +3650,15 @@ async def match_centre_page(request: Request):
     return RedirectResponse(url="/player-dashboard?tab=matchcentre", status_code=307)
 
 
-@app.get("/club/matchday-lineup", response_class=HTMLResponse, include_in_schema=False)
-async def club_matchday_lineup_page(request: Request):
-    """Serve the standalone Preact lineup manager from backend/templates."""
-    response = serve_html("matchday-lineup.html")
-    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "SAMEORIGIN"
-    response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
-    return response
+@app.get("/club/matchday-lineup", include_in_schema=False)
+async def club_matchday_lineup_page(request: Request, match_id: str = ""):
+    # The lineup manager is now a native view of the club dashboard's Match Centre.
+    # Old links (e.g. notification action URLs) keep working and still open the right match.
+    from urllib.parse import urlencode
+    params = {"tab": "match-centre", "view": "matchday-lineup"}
+    if match_id:
+        params["match_id"] = match_id
+    return RedirectResponse(url="/club-dashboard?" + urlencode(params), status_code=307)
 
 
 @app.get("/dco/matchday-lineups", response_class=HTMLResponse, include_in_schema=False)
@@ -3682,22 +3682,22 @@ async def club_results_refined_page():
     return serve_html("club-results-refined.html")
 
 
-@app.get("/club-dashboard-stats", response_class=HTMLResponse)
-@app.get("/club-dashboard-stats.html", response_class=HTMLResponse)
+@app.get("/club-dashboard-stats", include_in_schema=False)
+@app.get("/club-dashboard-stats.html", include_in_schema=False)
 async def club_dashboard_stats_page():
-    return serve_html("club-dashboard-stats.html")
+    return RedirectResponse(url="/club-dashboard?tab=stats", status_code=307)
 
 
-@app.get("/club-dashboard-squad", response_class=HTMLResponse)
-@app.get("/club-dashboard-squad.html", response_class=HTMLResponse)
+@app.get("/club-dashboard-squad", include_in_schema=False)
+@app.get("/club-dashboard-squad.html", include_in_schema=False)
 async def club_dashboard_squad_page():
-    return serve_html("club-dashboard-squad.html")
+    return RedirectResponse(url="/club-dashboard?tab=squad", status_code=307)
 
 
-@app.get("/club-dashboard-operations", response_class=HTMLResponse)
-@app.get("/club-dashboard-operations.html", response_class=HTMLResponse)
+@app.get("/club-dashboard-operations", include_in_schema=False)
+@app.get("/club-dashboard-operations.html", include_in_schema=False)
 async def club_dashboard_operations_page():
-    return serve_html("club-dashboard-operations.html")
+    return RedirectResponse(url="/club-dashboard?tab=match-centre", status_code=307)
 
 
 # ============================================================
@@ -3725,7 +3725,7 @@ async def player_dashboard(request: Request, id: str | None = None):
 @app.get("/club-dashboard", response_class=HTMLResponse)
 @app.get("/club-dashboard.html", response_class=HTMLResponse)
 async def club_dashboard(request: Request):
-    return serve_html("club-dashboard.html")
+    return serve_dashboard_shell("club")
 
 
 @app.get("/scout-dashboard", response_class=HTMLResponse)
@@ -3782,72 +3782,16 @@ async def cc_dashboard(request: Request):
 
 
 # ============================================================
-# ENEJISTATS CLUB DASHBOARD — EMBEDDED PREACT UMD TAB FILES
+# ENEJISTATS CLUB DASHBOARD
 # ============================================================
-#
-# Shell template (served by the existing /club-dashboard route above):
-#     backend/templates/club-dashboard.html
-#
-# Embedded tab documents (loaded by the shell as iframes):
-#     backend/static/club-dashboard/tabs/club-stats-tab.html
-#     backend/static/club-dashboard/tabs/club-match-centre.html
-#
-# Only the explicitly allow-listed tab filenames below are served.
+# The club dashboard is a Vite-built Preact app (frontend-src/dashboards/club),
+# served by /club-dashboard through serve_dashboard_shell("club"). Its Stats,
+# Match Centre and Matchday Lineup views are native tabs: no iframe documents
+# are served any more.
 # ============================================================
 
 from pathlib import Path as _ClubDashboardPath
 from fastapi.responses import FileResponse as _ClubDashboardFileResponse
-
-
-_CLUB_DASHBOARD_TABS_DIR = (
-    _ClubDashboardPath(__file__).resolve().parents[1]
-    / "static"
-    / "club-dashboard"
-    / "tabs"
-)
-
-_CLUB_DASHBOARD_TAB_FILES = frozenset(
-    {
-        "club-stats-tab.html",
-        "club-match-centre.html",
-    }
-)
-
-
-@app.get(
-    "/static/club-dashboard/tabs/{tab_filename}",
-    include_in_schema=False,
-)
-async def serve_club_dashboard_preact_tab(tab_filename: str):
-    """Serve one allow-listed Club Dashboard tab document."""
-    if tab_filename not in _CLUB_DASHBOARD_TAB_FILES:
-        raise HTTPException(
-            status_code=404,
-            detail="Club Dashboard tab not found",
-        )
-
-    tab_path = _CLUB_DASHBOARD_TABS_DIR / tab_filename
-
-    if not tab_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Club Dashboard tab file missing",
-        )
-
-    return _ClubDashboardFileResponse(
-        path=tab_path,
-        media_type="text/html; charset=utf-8",
-        headers={
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Pragma": "no-cache",
-            "Expires": "0",
-            "X-Content-Type-Options": "nosniff",
-            # Tabs may only be framed by the dashboard on the same origin.
-            "X-Frame-Options": "SAMEORIGIN",
-            "Content-Security-Policy": "frame-ancestors 'self'",
-        },
-    )
-
 
 
 # ============================================================
