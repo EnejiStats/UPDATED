@@ -1742,6 +1742,14 @@ async def _price_stats_request(uid: str, level: str, match_id: str, tracking_typ
 async def get_tracking_quote(uid: str, request: Request, tracking_type: str, player_ids: str = "", player_count: int = 0,
                              heatmap: bool = False, match_id: str = ""):
     _require_auth(await get_current_user(request), uid)
+    return await club_tracking_quote(uid, tracking_type, player_ids, player_count, heatmap, match_id)
+
+
+async def club_tracking_quote(uid: str, tracking_type: str, player_ids: str = "", player_count: int = 0,
+                              heatmap: bool = False, match_id: str = ""):
+    """The club price for a stats request. Shared with the content manager dashboard,
+    so a request made there is quoted and charged exactly like the club's own.
+    The caller is responsible for authorization."""
     club = await _resolve_club(uid)
     if not club:
         raise HTTPException(404, "Club not found")
@@ -3723,9 +3731,14 @@ async def _stats_jersey_color(match: dict, side: str, own_ids: set) -> str:
 @router.get("/club/{uid}/stats-request-matches")
 async def get_stats_request_matches(uid: str, request: Request):
     """Upcoming matches with everything the stats request form needs, plus who is already covered."""
+    _require_auth(await get_current_user(request), uid)
+    return await club_stats_request_matches(uid)
+
+
+async def club_stats_request_matches(uid: str):
+    """The club's upcoming registered matches for the stats request form. Shared with the
+    content manager dashboard. The caller is responsible for authorization."""
     try:
-        user = await get_current_user(request)
-        _require_auth(user, uid)
         club = await _resolve_club(uid)
         if not club:
             raise HTTPException(status_code=404, detail="Club not found")
@@ -3891,8 +3904,21 @@ async def confirm_player_match(uid: str, match_id: str, request: Request):
 # ============================================================
 @router.post("/club/{uid}/stats-request")
 async def submit_stats_request(uid: str, request: Request, body: StatsRequestBody):
+    """Submit a new club stats tracking request (the club itself, an admin or a supervisor)."""
+    _require_auth(await get_current_user(request), uid)
+    return await submit_club_stats_request(uid, body)
+
+
+async def submit_club_stats_request(uid: str, body: StatsRequestBody, actor: Optional[dict] = None):
     """
-    Submit a new club stats tracking request.
+    The one channel through which a club stats tracking request is created.
+
+    The club dashboard calls it for the signed-in club. The content manager
+    dashboard calls it for a club it is allowed to act for and passes ``actor``
+    (the manager's id and name): the request is still the club's own request,
+    with the same canonical match ID, request window, duplicate claims and token
+    reservation, plus the manager on record and a notice to the club.
+    The caller is responsible for authorization.
 
     - Uses the registered match as the source of truth when match_id is supplied.
     - Resolves selected players to their canonical player IDs.
@@ -3903,11 +3929,8 @@ async def submit_stats_request(uid: str, request: Request, body: StatsRequestBod
     lock_key = None
     try:
         # ------------------------------------------------------------
-        # 1. AUTHENTICATION AND CLUB
+        # 1. CLUB (the route wrapper has already authorized the caller)
         # ------------------------------------------------------------
-        current_user = await get_current_user(request)
-        _require_auth(current_user, uid)
-
         club = await _resolve_club(uid)
         if not club:
             raise HTTPException(status_code=404, detail="Club not found")
@@ -4666,6 +4689,16 @@ async def submit_stats_request(uid: str, request: Request, body: StatsRequestBod
             "submitted_at": MongoSerializer.now_utc(),
             "updated_at": MongoSerializer.now_utc(),
         }
+        if actor:
+            # Submitted for the club by a content manager. It stays the club's own
+            # request, so the club, admin and DCO dashboards treat it exactly like one.
+            doc.update({
+                "submitted_by": str(actor.get("id") or uid),
+                "submitted_via": str(actor.get("via") or "content_manager_dashboard"),
+                "submitted_on_behalf_by_role": str(actor.get("role") or "content_manager"),
+                "manager_id": str(actor.get("id") or ""),
+                "manager_name": str(actor.get("name") or ""),
+            })
 
         # ------------------------------------------------------------
         # 13. RESERVE, SAVE REQUEST; REFUND RESERVED TOKENS IF INSERT FAILS
@@ -4753,6 +4786,25 @@ async def submit_stats_request(uid: str, request: Request, body: StatsRequestBod
                     f"transaction log failed: {transaction_error}"
                 )
 
+        # The club is always told when someone else spent its tokens.
+        if actor:
+            try:
+                await notifications_collection.insert_one({
+                    "user_id": uid, "unique_id": uid, "club_id": uid, "user_type": "club",
+                    "type": "stats_request",
+                    "title": "Stats Request Submitted by Content Manager",
+                    "message": (f"Content manager {actor.get('name') or actor.get('id') or ''} submitted stats request "
+                                f"{reference_id} for {home_team} vs {away_team} on {body.match_date}. "
+                                f"{token_cost} token(s) were reserved from your wallet. "
+                                "You can cancel it from Stats Tracking while it is pending."),
+                    "reference_id": reference_id, "match_id": match_id,
+                    "manager_id": str(actor.get("id") or ""),
+                    "event_key": f"cm_club_stats_request:{reference_id}",
+                    "read": False, "created_at": MongoSerializer.now_utc(),
+                })
+            except Exception as notice_error:
+                logger.warning("Stats request %s saved; club notice failed: %s", reference_id, notice_error)
+
         # ------------------------------------------------------------
         # 15. RETURN SUCCESS RESPONSE
         # ------------------------------------------------------------
@@ -4760,6 +4812,7 @@ async def submit_stats_request(uid: str, request: Request, body: StatsRequestBod
             "ok": True,
             "reference_id": reference_id,
             "request_id": reference_id,
+            "match_id": match_id,
             "status": "SUBMITTED",
             "tracking_type": tracking_type,
             "tokens_locked": token_cost,
@@ -4812,8 +4865,14 @@ async def submit_stats_request(uid: str, request: Request, body: StatsRequestBod
 @router.post("/club/{uid}/stats-requests/{reference_id}/cancel")
 async def cancel_club_stats_request(uid: str, reference_id: str, request: Request):
     """A club withdraws its own Pending request before any DCO work: full refund, once."""
+    _require_auth(await get_current_user(request), uid)
+    return await cancel_club_stats_request_for(uid, reference_id)
+
+
+async def cancel_club_stats_request_for(uid: str, reference_id: str, actor: Optional[dict] = None):
+    """The one channel through which a club stats request is cancelled and refunded.
+    ``actor`` is the content manager who submitted it. The caller is responsible for authorization."""
     try:
-        _require_auth(await get_current_user(request), uid)
         club = await _resolve_club(uid)
         if not club:
             raise HTTPException(404, "Club not found")
@@ -4829,7 +4888,7 @@ async def cancel_club_stats_request(uid: str, reference_id: str, request: Reques
             doc, owner_ids=own_ids, requests=stats_requests_collection,
             assignments=dco_assignments_collection, club_tokens=club_tokens_collection,
             player_tokens=database["player_tokens"], adjust=adjust_token_wallet, actor=uid,
-            reason="Cancelled by club", ledger=transactions_collection,
+            reason="Cancelled by content manager" if actor else "Cancelled by club", ledger=transactions_collection,
             player_ledger=token_transactions_collection)
         if result == "not_owner":
             raise HTTPException(404, "Stats request not found")
@@ -4848,7 +4907,7 @@ async def cancel_club_stats_request(uid: str, reference_id: str, request: Reques
             await notifications_collection.insert_one({
                 "user_id": uid, "unique_id": uid, "club_id": uid, "user_type": "club",
                 "title": "Stats Request Cancelled",
-                "message": f"Stats request {reference} was cancelled. {refunded} token(s) were returned to your wallet.",
+                "message": f"Stats request {reference} was cancelled{' by the content manager who submitted it' if actor else ''}. {refunded} token(s) were returned to your wallet.",
                 "type": "stats_request_status", "read": False, "reference_id": reference,
                 "created_at": MongoSerializer.now_utc()})
         except Exception as exc:

@@ -3316,15 +3316,24 @@ async def get_player_club_history(uid: str, request: Request):
 @router.get("/player/{uid}/matchday-selections")
 async def get_player_matchday_selections(uid: str, request: Request, limit: int = 30):
     """Upcoming matches where the club put this player in the squad pool or a submitted lineup."""
+    user = await get_current_user(request)
+    player = await _resolve_player(uid)
+    if not player:
+        raise HTTPException(status_code=404, detail="Player not found")
+    _authorize_player_scope(user, uid, player)
+    return JSONResponse({"success": True, "selections": await player_matchday_selections(uid, player, limit)})
+
+
+async def player_matchday_selections(uid: str, player: dict, limit: int = 30) -> list:
+    """One player's upcoming matchday selections, keyed by the canonical match ID.
+
+    Shared with the content manager dashboard (content_manager_dashboard_routes.py),
+    which reads it for each managed player, so both dashboards list the same matches.
+    The caller is responsible for authorization."""
     try:
-        user = await get_current_user(request)
-        player = await _resolve_player(uid)
-        if not player:
-            raise HTTPException(status_code=404, detail="Player not found")
-        _authorize_player_scope(user, uid, player)
         identity_ids = _player_identity_values(player, extra=[uid, _pid(player)])
         if database is None:
-            return JSONResponse({"success": True, "selections": []})
+            return []
         cap = max(1, min(int(limit), 100))
 
         # The squad pool and the official lineup live in separate collections.
@@ -3347,7 +3356,7 @@ async def get_player_matchday_selections(uid: str, request: Request, limit: int 
         record_ids = list({str(row.get("match_id") or "").strip()
                            for row in squads + lineups} - {""})
         if not record_ids:
-            return JSONResponse({"success": True, "selections": []})
+            return []
 
         # `matches` is the authority for schedule and status. Old records may
         # be keyed by an alias of the canonical match ID.
@@ -3493,7 +3502,7 @@ async def get_player_matchday_selections(uid: str, request: Request, limit: int 
             upcoming.append((kickoff, row))
 
         upcoming.sort(key=lambda item: item[0])
-        return JSONResponse({"success": True, "selections": _ser_list([row for _, row in upcoming[:cap]])})
+        return _ser_list([row for _, row in upcoming[:cap]])
     except HTTPException:
         raise
     except Exception:
@@ -3550,9 +3559,25 @@ async def get_player_stats_requests(uid: str, request: Request, limit: int = 50)
 @router.post("/player/{uid}/stats/requests")
 async def submit_stats_request(uid: str, body: StatsRequestBody, request: Request):
     """Submit a new match-stats tracking request, reserving tokens."""
+    await _require_player_auth(request, uid)
+    return await submit_player_stats_request(uid, body)
+
+
+async def submit_player_stats_request(uid: str, body: StatsRequestBody, actor: Optional[dict] = None,
+                                      dry_run: bool = False):
+    """The one channel through which a player stats request is created.
+
+    The player dashboard calls it for the signed-in player. The content manager
+    dashboard calls it for a player it manages and passes ``actor`` (the manager's
+    id and name): the request is still the player's own request, with the same
+    canonical match ID, request window, duplicate claim, wallet debit, club alert
+    and cancel rules, plus the manager on record.
+
+    ``dry_run`` runs every check (club, venue, window, match, wallet, duplicates)
+    and returns the price without charging or saving anything.
+    The caller is responsible for authorization."""
     lock_key = None
     try:
-        await _require_player_auth(request, uid)
         doc = await _resolve_player(uid)
         if not doc:
             raise HTTPException(status_code=404, detail="Player not found")
@@ -3583,9 +3608,6 @@ async def submit_stats_request(uid: str, body: StatsRequestBody, request: Reques
         ).to_list(length=200)
         locked = sum(int(r.get("token_cost", 0)) for r in pending_locked)
         available = max(0, balance - locked)
-
-        if available < token_cost:
-            raise HTTPException(status_code=402, detail="Insufficient available tokens")
 
         ref_id = _make_ref("SR")
         home_team = body.home_team or body.homeTeam or ""
@@ -3654,6 +3676,15 @@ async def submit_stats_request(uid: str, body: StatsRequestBody, request: Reques
         blocked = await covered()
         if blocked:
             raise HTTPException(status_code=409, detail=duplicate_claim_detail(match_id, blocked))
+        # Checked after the duplicate rule so an already-requested match is reported as such.
+        if available < token_cost:
+            raise HTTPException(status_code=402, detail="Insufficient available tokens")
+        if dry_run:
+            return JSONResponse({
+                "success": True, "dry_run": True, "player_id": pid_val, "match_id": match_id,
+                "token_cost": token_cost, "available": available,
+                "home_team": home_team, "away_team": away_team,
+            })
 
         req_doc: dict = {
             "player_id": pid_val,
@@ -3725,6 +3756,16 @@ async def submit_stats_request(uid: str, body: StatsRequestBody, request: Reques
             "submitted_by_role": "player",
             "submitted_via": "player_dashboard",
         })
+        if actor:
+            # Submitted for the player by their content manager. It stays the player's
+            # own request, so every other dashboard treats it exactly like one.
+            req_doc.update({
+                "submitted_by": str(actor.get("id") or pid_val),
+                "submitted_via": str(actor.get("via") or "content_manager_dashboard"),
+                "submitted_on_behalf_by_role": str(actor.get("role") or "content_manager"),
+                "manager_id": str(actor.get("id") or ""),
+                "manager_name": str(actor.get("name") or ""),
+            })
         req_doc.update(claim_fields(req_doc))     # the unique index makes the claim atomic
         try:
             await stats_requests_collection.insert_one(req_doc)
@@ -3743,13 +3784,16 @@ async def submit_stats_request(uid: str, body: StatsRequestBody, request: Reques
                 await token_transactions_collection.insert_one({
                     "player_id": pid_val, "unique_id": pid_val, "user_type": "player",
                     "type": "debit", "amount": f"-{token_cost}", "tokens_debited": token_cost,
-                    "description": f"Match statistics request submitted — {token_cost} token(s)",
+                    "description": f"Match statistics request submitted{' by your content manager' if actor else ''} — {token_cost} token(s)",
                     "status": "completed", "reference_id": ref_id, "created_at": _now(),
+                    **({"manager_id": str(actor.get("id") or "")} if actor else {}),
                 })
             await _insert_notification(
                 {"player_id": pid_val, "unique_id": pid_val, "user_id": uid, "user_type": "player"},
                 notif_type="stats_request", title="Stats Request Submitted",
-                message=f"Your {body.match_type or 'match'} stats request {ref_id} was submitted. {token_cost} token(s) were deducted from your wallet.",
+                message=(f"Your content manager{(' ' + str(actor.get('name'))) if actor.get('name') else ''} submitted {body.match_type or 'match'} stats request {ref_id} for you ({home_team} vs {away_team}). {token_cost} token(s) were deducted from your wallet."
+                         if actor else
+                         f"Your {body.match_type or 'match'} stats request {ref_id} was submitted. {token_cost} token(s) were deducted from your wallet."),
                 reference_id=ref_id, extra={"request_status": "Pending", "token_cost": token_cost},
             )
             # Notify the registered club so its Match Centre can show the
@@ -3786,7 +3830,7 @@ async def submit_stats_request(uid: str, body: StatsRequestBody, request: Reques
                         "created_at": _now(),
                     })
 
-            manager = await _active_content_manager_for_player(doc)
+            manager = None if actor else await _active_content_manager_for_player(doc)
             if manager:
                 manager_id = str(manager.get("manager_id") or "")
                 if manager_id:
@@ -3805,6 +3849,9 @@ async def submit_stats_request(uid: str, body: StatsRequestBody, request: Reques
             "reference_id": ref_id,
             "request_id": ref_id,
             "ref": ref_id,
+            "match_id": match_id,
+            "player_id": pid_val,
+            "status": "Pending",
             "token_cost": token_cost,
             "token_deducted": True,
             "message": f"Stats request submitted successfully. {token_cost} token(s) deducted from your wallet.",
@@ -3831,8 +3878,15 @@ async def submit_stats_request(uid: str, body: StatsRequestBody, request: Reques
 @router.delete("/player/{uid}/stats/requests/{ref_id}")
 async def cancel_stats_request(uid: str, ref_id: str, request: Request):
     """Cancel a pending stats request and surface the refundable token count."""
+    await _require_player_auth(request, uid)
+    return await cancel_player_stats_request(uid, ref_id)
+
+
+async def cancel_player_stats_request(uid: str, ref_id: str, actor: Optional[dict] = None):
+    """The one channel through which a player stats request is cancelled and refunded.
+    ``actor`` is the content manager acting for the player. The caller is responsible
+    for authorization."""
     try:
-        await _require_player_auth(request, uid)
         doc = await _resolve_player(uid)
         if not doc:
             raise HTTPException(status_code=404, detail="Player not found")
@@ -3857,7 +3911,7 @@ async def cancel_stats_request(uid: str, ref_id: str, request: Request):
             owned, owner_ids={uid, pid_val}, requests=stats_requests_collection,
             assignments=database["dco_assignments"], club_tokens=database["club_tokens"],
             player_tokens=player_tokens_collection, adjust=adjust_token_wallet, actor=pid_val,
-            reason="Cancelled by player", ledger=transactions_collection,
+            reason="Cancelled by content manager" if actor else "Cancelled by player", ledger=transactions_collection,
             player_ledger=token_transactions_collection)
         if result == "not_owner":
             raise HTTPException(status_code=403, detail="This request was paid for by your club; only the club can cancel it")
@@ -3875,10 +3929,11 @@ async def cancel_stats_request(uid: str, ref_id: str, request: Request):
             await _insert_notification(
                 {"player_id": pid_val, "unique_id": pid_val, "user_id": uid, "user_type": "player"},
                 notif_type="stats_request_status", title="Stats Request Cancelled",
-                message=f"Stats request {ref_id} was cancelled. {refunded} token(s) were refunded to your wallet." if refunded else f"Stats request {ref_id} was cancelled.",
+                message=(f"Stats request {ref_id} was cancelled{' by your content manager' if actor else ''}. {refunded} token(s) were refunded to your wallet."
+                         if refunded else f"Stats request {ref_id} was cancelled{' by your content manager' if actor else ''}."),
                 reference_id=ref_id, extra={"request_status": "Cancelled", "token_refunded": refunded, "event_key": f"stats_request_status:{ref_id}:cancelled"},
             )
-            manager = await _active_content_manager_for_player(doc)
+            manager = None if actor else await _active_content_manager_for_player(doc)
             if manager and manager.get("manager_id"):
                 await _insert_notification(
                     {"manager_id": str(manager.get("manager_id")), "unique_id": str(manager.get("manager_id")), "user_id": str(manager.get("manager_id")), "user_type": "content_manager"},

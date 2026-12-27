@@ -120,6 +120,7 @@ from pricing_module import (
 # LOCATION MODULE IMPORT
 # ============================================================
 from location_module import register_location_routes
+from stats_request_alignment import ensure_stats_request_indexes as _ensure_stats_claim_index
 from vite_assets import (
     DashboardBuildMissing,
     ImmutableStaticFiles,
@@ -2419,13 +2420,21 @@ async def initialize_collections():
         await stats_requests_collection.create_index("status")
         await stats_requests_collection.create_index("submitted_at")
         await stats_requests_collection.create_index("assigned_scout")
+        # One active coverage per (match, player) and per (match, club) is enforced by the
+        # unique ``claim_keys`` index (stats_request_alignment.ensure_stats_request_indexes),
+        # which every submit route writes. The older unique index on
+        # (player_id, home_team, away_team, match_date) contradicted that rule: it kept
+        # blocking a player whose request was Cancelled or Rejected, and it made two club
+        # requests for one fixture collide because both store player_id = null.
         try:
-            await stats_requests_collection.create_index(
-                [("player_id", 1), ("home_team", 1), ("away_team", 1), ("match_date", 1)],
-                unique=True, name="unique_match_request",
-            )
+            await stats_requests_collection.drop_index("unique_match_request")
+            logger.info("Dropped legacy stats_requests index unique_match_request (superseded by claim_keys)")
         except Exception:
-            pass
+            pass     # not present
+        try:
+            await _ensure_stats_claim_index(stats_requests_collection)
+        except Exception as index_error:
+            logger.warning("Stats claim index could not be ensured at startup: %s", index_error)
         await player_stats_collection.create_index("player_id")
         await player_stats_collection.create_index("scout_id")
         await player_stats_collection.create_index("match_date")
@@ -3503,7 +3512,8 @@ async def forgot_password_page(request: Request):
 @app.get("/content-manager-dashboard", response_class=HTMLResponse)
 @app.get("/content-manager-dashboard.html", response_class=HTMLResponse)
 async def content_manager_dashboard_page(request: Request):
-    return serve_html("content-manager-dashboard.html")
+    # Vite-built Preact dashboard (backend/frontend-src/dashboards/content-manager).
+    return serve_dashboard_shell("content-manager")
 
 
 @app.get("/auth", response_class=HTMLResponse)

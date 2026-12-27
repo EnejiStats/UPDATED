@@ -24,6 +24,7 @@ const DASHBOARDS: Record<string, string> = {
   admin: 'frontend-src/dashboards/admin/index.tsx',
   dco: 'frontend-src/dashboards/dco/index.tsx',
   supervisor: 'frontend-src/dashboards/supervisor/index.tsx',
+  'content-manager': 'frontend-src/dashboards/content-manager/index.tsx',
 };
 
 /** Set by build-dashboards.mjs: build only this dashboard, into its own folder and manifest part. */

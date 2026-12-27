@@ -1,38 +1,34 @@
 """
 EnejiStats Content Manager Dashboard API
 =========================================
-Modular FastAPI router for the special content-manager role.
+Modular FastAPI router for the content-manager role.
 
 Integration in main.py (same dependency-injection pattern as the player router):
     import content_manager_dashboard_routes as _cmdr
     _cmdr._setup_dependencies(globals())
     app.include_router(_cmdr.router)
 
-The router deliberately reuses the application's existing Mongo collections and
-helpers. It does not import main.py, preventing circular imports.
-
 Core contract
 -------------
-* A content manager can only operate on players explicitly associated with that
-  manager. Associations are resolved from the dedicated
-  content_manager_players collection and from common manager-id fields on the
-  player document for backwards compatibility.
-* Stats requests are submitted against the PLAYER'S token wallet, never a
-  manager wallet.
-* Manager-submitted requests set token_deducted=True. This lets the existing
-  player dashboard distinguish an actual debit from its legacy reservation
-  model and prevents double-locking the same tokens.
-* Bulk requests are all-or-nothing from the API consumer's perspective. If a
-  debit or insert fails part way through, already debited wallets are refunded.
-* The dashboard reads the same validated player statistics pipeline exposed by
-  /api/player/{uid}/stats/summary, so the social card can be generated from the
-  exact stats available to the player dashboard.
+* A content manager only operates on players explicitly associated with that
+  manager (an accepted content management agreement), and on the registered
+  clubs those players belong to.
+* Stats requests are NOT implemented here. A request for a managed player goes
+  through ``player_dashboard_routes.submit_player_stats_request`` and a request
+  for a club goes through ``club_dashboard_routes.submit_club_stats_request`` —
+  the same functions the player and club dashboards call. That gives every
+  dashboard one canonical match ID, one request window, one duplicate claim
+  (``claim_keys``), one wallet rule and one cancel/refund rule.
+* A request submitted here is stored as the player's (or the club's) own
+  request with the manager on record (``manager_id``, ``submitted_via``), so
+  the player, club, admin, supervisor and DCO dashboards treat it as usual.
+* Tokens always come from the player's wallet (player requests) or the club's
+  wallet (club requests). A content manager has no wallet.
 """
 
 from __future__ import annotations
 
-from pricing_module import adjust_token_wallet
-
+import json
 import secrets
 import string
 from datetime import datetime, timezone
@@ -41,8 +37,8 @@ from typing import Any, Dict, List, Optional, Set
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
-from stats_request_alignment import canonical_match_id, resolve_match_id, validate_stats_window, find_duplicate_stats_request, ensure_stats_request_indexes, is_duplicate_key_error, resolve_registered_venue, resolve_registered_club
+from pydantic import BaseModel, Field, ValidationError
+from stats_request_alignment import hydrate_stats_rows, resolve_registered_club, sweep_expired_requests
 
 # Dependency placeholders; populated by _setup_dependencies().
 database = None
@@ -57,17 +53,19 @@ stat_events_collection = None
 content_manager_contracts_collection = None
 clubs_collection = None
 venues_collection = None
+match_fixtures_collection = None
 
 get_current_user = None
 MongoSerializer = None
 logger = None
-_make_stats_request_ref = None
-get_token_cost = None
-pricing_service = None
 
 _DEPS_READY = False
 
 router = APIRouter(prefix="/api", tags=["content-manager-dashboard"])
+
+UNATTACHED_CLUB_NAMES = {"", "unattached", "none", "n/a", "free agent", "free-agent"}
+OPEN_CONTRACT_STATUSES = ["Pending", "pending", "Active", "active"]
+MAX_PLAYERS_PER_SUBMISSION = 30
 
 
 # ---------------------------------------------------------------------------
@@ -80,9 +78,8 @@ def _setup_dependencies(main_globals: dict) -> None:
     global stats_requests_collection, token_transactions_collection
     global notifications_collection, stat_submissions_collection
     global stat_submission_players_collection, stat_events_collection, content_manager_contracts_collection
-    global clubs_collection, venues_collection
+    global clubs_collection, venues_collection, match_fixtures_collection
     global get_current_user, MongoSerializer, logger
-    global _make_stats_request_ref, get_token_cost, pricing_service
 
     if _DEPS_READY:
         return
@@ -110,14 +107,24 @@ def _setup_dependencies(main_globals: dict) -> None:
     content_manager_contracts_collection = _collection("content_manager_contracts_collection", "content_manager_contracts")
     clubs_collection = _collection("clubs_collection", "clubs")
     venues_collection = _collection("venues_collection", "venues")
+    match_fixtures_collection = _collection("match_fixtures_collection", "match_fixtures")
 
     get_current_user = g.get("get_current_user")
     MongoSerializer = g.get("MongoSerializer")
     logger = g.get("logger")
-    _make_stats_request_ref = g.get("_make_stats_request_ref")
-    get_token_cost = g.get("get_token_cost")
-    pricing_service = g.get("pricing_service")
     _DEPS_READY = True
+
+
+def _player_channel():
+    """The player dashboard module: the single owner of player stats-request rules."""
+    import player_dashboard_routes
+    return player_dashboard_routes
+
+
+def _club_channel():
+    """The club dashboard module: the single owner of club stats-request rules."""
+    import club_dashboard_routes
+    return club_dashboard_routes
 
 
 # ---------------------------------------------------------------------------
@@ -134,41 +141,71 @@ class ContentManagerContractCreateBody(BaseModel):
     message: str = ""
 
 
-class ContentManagerContractRespondBody(BaseModel):
-    contract_id: str
-    action: str
-
-
 class ContentManagerContractTerminateBody(BaseModel):
     reason: str = ""
 
 
+class ManagedPlayerRequestItem(BaseModel):
+    """What differs per player on one fixture."""
+    player_id: str
+    jersey_number: str = ""
+    player_position: str = ""
+    squad_role: str = ""
+    heatmap: bool = False
+
+
 class BulkStatsRequestBody(BaseModel):
+    """One fixture, one or more managed players of the same registered club.
+    Fixture fields are passed unchanged to the player stats-request channel."""
+    players: List[ManagedPlayerRequestItem] = Field(default_factory=list)
+    # Accepted from older clients; merged into ``players``.
     player_ids: List[str] = Field(default_factory=list)
     heatmap_player_ids: List[str] = Field(default_factory=list)
     jersey_numbers: Dict[str, str] = Field(default_factory=dict)
+
     match_date: str = ""
     match_time: str = ""
     match_id: Optional[str] = None
     match_timezone: Optional[str] = None
-    venue_id: Optional[str] = None
-    venue_name: str = ""
-    venue_country_code: str = ""
-    venue_city: str = ""
-    venue_region: str = ""
-    venue_province: str = ""
-    venue_detailed_address: str = ""
-    home_club_id: Optional[str] = None
-    away_club_id: Optional[str] = None
+    match_type: str = "League"
+    competition: str = ""
     player_represents: str = "home"
     home_team: str = ""
     away_team: str = ""
-    match_type: str = "League"
+    home_club_id: Optional[str] = None
+    away_club_id: Optional[str] = None
+    venue_id: Optional[str] = None
+    venue_name: str = ""
     venue_address: str = ""
+    venue_detailed_address: str = ""
     venue_country: str = ""
+    venue_country_code: str = ""
     venue_state: str = ""
+    venue_region: str = ""
+    venue_province: str = ""
+    venue_county: str = ""
     venue_lga: str = ""
+    venue_subregion: str = ""
+    venue_city: str = ""
+    venue_type: str = ""
+    venue_capacity: Optional[int] = None
+    venue_gps_lat: Optional[float] = None
+    venue_gps_lng: Optional[float] = None
     contact_phone: str = ""
+    notes: str = ""
+
+    class Config:
+        extra = "ignore"
+
+
+_FIXTURE_FIELDS = (
+    "match_date", "match_time", "match_id", "match_timezone", "match_type", "competition",
+    "player_represents", "home_team", "away_team", "home_club_id", "away_club_id",
+    "venue_id", "venue_name", "venue_address", "venue_detailed_address", "venue_country",
+    "venue_country_code", "venue_state", "venue_region", "venue_province", "venue_county",
+    "venue_lga", "venue_subregion", "venue_city", "venue_type", "venue_capacity",
+    "venue_gps_lat", "venue_gps_lng", "contact_phone", "notes",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -207,6 +244,12 @@ def _pid(player: dict) -> str:
     return str(player.get("player_id") or player.get("user_id") or player.get("unique_id") or player.get("_id") or "")
 
 
+def _player_ids(player: dict) -> Set[str]:
+    """Every identifier one player may be stored under."""
+    values = {player.get("player_id"), player.get("user_id"), player.get("unique_id"), player.get("_id")}
+    return {str(v) for v in values if v not in (None, "", "None")}
+
+
 def _object_ids(values: Set[str]) -> List[ObjectId]:
     """Return only valid Mongo ObjectIds from a set of external identifiers."""
     out = []
@@ -229,28 +272,59 @@ def _name(player: dict) -> str:
     ] if v).strip()
 
 
+def _photo(player: dict) -> str:
+    return str(player.get("photo_url") or player.get("photoUrl") or player.get("profile_photo")
+               or player.get("profileImage") or player.get("avatar") or player.get("photo") or "")
+
+
+def _club_name_of(player: dict) -> str:
+    name = str(player.get("current_club") or player.get("club_name") or player.get("club")
+               or player.get("team_name") or player.get("teamName") or "").strip()
+    return "" if name.casefold() in UNATTACHED_CLUB_NAMES else name
+
+
+def _club_id_of(player: dict) -> str:
+    return str(player.get("club_id") or player.get("current_club_id") or "").strip()
+
+
 def _manager_identity(user: dict) -> Set[str]:
     values = {
         user.get("id"), user.get("user_id"), user.get("manager_id"),
-        user.get("content_manager_id"), user.get("unique_id"),
+        user.get("content_manager_id"), user.get("cm_id"), user.get("unique_id"),
         str(user.get("_id", "")),
     }
     return {str(v) for v in values if v not in (None, "", "None")}
 
 
 def _manager_role(user: dict) -> str:
-    return str(user.get("role") or user.get("user_type") or "").strip().lower().replace("-", "_")
+    return str(user.get("role") or user.get("user_type") or "").strip().lower().replace("-", "_").replace(" ", "_")
 
 
 def _manager_id(user: dict) -> str:
-    """Return one deterministic manager identity for persisted relationship/audit records."""
-    ids = sorted(_manager_identity(user))
+    """The one manager identity written to agreements, players and requests.
+
+    It is derived exactly as it always has been, so agreements and player links
+    saved earlier keep matching. ``_manager_identity`` is the wider set used to
+    recognise the manager when reading."""
+    values = {
+        user.get("id"), user.get("user_id"), user.get("manager_id"),
+        user.get("content_manager_id"), user.get("unique_id"),
+        str(user.get("_id", "")),
+    }
+    ids = sorted(str(v) for v in values if v not in (None, "", "None"))
     return ids[0] if ids else ""
+
+
+def _manager_name(user: dict) -> str:
+    return str(user.get("name") or user.get("full_name")
+               or " ".join(filter(None, [user.get("first_name"), user.get("last_name")]))
+               or user.get("email") or "Content Manager").strip()
 
 
 def _is_manager(user: dict) -> bool:
     role = _manager_role(user)
-    return role in {"content_manager", "contentmanager", "manager", "admin", "supervisor"}
+    sub_role = str(user.get("sub_role") or "").strip().lower().replace("-", "_").replace(" ", "_")
+    return role in {"content_manager", "contentmanager", "admin"} or sub_role == "content_manager"
 
 
 async def _auth(request: Request) -> dict:
@@ -260,6 +334,31 @@ async def _auth(request: Request) -> dict:
     if not _is_manager(user):
         raise HTTPException(status_code=403, detail="Content manager access required")
     return user
+
+
+def _actor(user: dict) -> dict:
+    """Who is acting, as recorded on every request submitted or cancelled here."""
+    return {"id": _manager_id(user), "name": _manager_name(user),
+            "role": "content_manager", "via": "content_manager_dashboard"}
+
+
+def _payload(response: Any) -> dict:
+    """The JSON body of a response returned by the player or club channel."""
+    try:
+        return json.loads(bytes(response.body).decode("utf-8"))
+    except Exception:
+        return {}
+
+
+def _error_text(exc: HTTPException) -> str:
+    detail = exc.detail
+    if isinstance(detail, dict):
+        return str(detail.get("message") or detail.get("detail") or "The request was refused.")
+    return str(detail or "The request was refused.")
+
+
+def _error_code(exc: HTTPException) -> str:
+    return str(exc.detail.get("code") or "") if isinstance(exc.detail, dict) else ""
 
 
 def _player_fields_for_manager(manager_ids: Set[str]) -> List[dict]:
@@ -315,29 +414,20 @@ async def _managed_players(user: dict) -> List[dict]:
     return list(docs.values())
 
 
-async def _get_managed_player(user: dict, uid: str) -> dict:
+async def _get_managed_player(user: dict, uid: str, managed: Optional[List[dict]] = None) -> dict:
     uid = str(uid)
-    for p in await _managed_players(user):
-        if uid in {_pid(p), str(p.get("user_id") or ""), str(p.get("player_id") or ""), str(p.get("_id") or "")}:
+    for p in (managed if managed is not None else await _managed_players(user)):
+        if uid in _player_ids(p):
             return p
     raise HTTPException(status_code=404, detail="Player is not in your managed portfolio")
 
 
-async def _get_player_for_manager_stats(uid: str) -> dict:
-    """Resolve a player from discovery for read-only manager statistics.
-
-    Find Players intentionally exposes eligible platform players before a
-    management relationship exists, so the stats viewer cannot require the
-    player to already be in the manager portfolio. The caller is still gated
-    by the Content Manager auth dependency on the endpoint itself.
-    """
+async def _find_player(uid: str) -> dict:
+    """Resolve any registered player (discovery and read-only statistics)."""
     uid = str(uid).strip()
     if not uid:
         raise HTTPException(status_code=400, detail="Player ID is required")
-    query = {"$or": [
-        {"player_id": uid},
-        {"user_id": uid},
-    ]}
+    query = {"$or": [{"player_id": uid}, {"user_id": uid}]}
     try:
         query["$or"].append({"_id": ObjectId(uid)})
     except Exception:
@@ -348,70 +438,72 @@ async def _get_player_for_manager_stats(uid: str) -> dict:
     return player
 
 
-def _category(player: dict) -> str:
-    return str(
-        player.get("playing_category")
-        or player.get("playingCategory")
-        or player.get("player_category")
-        or player.get("playerCategory")
-        or player.get("category")
-        or "local"
-    ).strip().lower()
+def _pricing_level(player: dict) -> str:
+    """The level a player's stats request is priced at — the player channel's own rule."""
+    return _player_channel()._player_pricing_level(player)
 
 
-def _base_cost(player: dict) -> int:
-    """Resolve the player charge through the central pricing service only."""
-    category = _category(player)
-    service = pricing_service
-    if service is None:
-        raise HTTPException(status_code=503, detail="Central pricing service is unavailable")
-    return int(service.get_token_cost("player", category))
-
-
-def _request_ref() -> str:
-    if _make_stats_request_ref is not None:
-        try:
-            return _make_stats_request_ref()
-        except Exception:
-            pass
-    return f"SR-{_now().strftime('%Y%m%d')}-{secrets.token_hex(4).upper()}"
-
-
-async def _legacy_locked_tokens(player: dict) -> int:
-    pid = _pid(player)
-    uid = str(player.get("user_id") or "")
-    if stats_requests_collection is None:
-        return 0
+async def _wallet(player: dict) -> dict:
+    """Balance and spendable tokens, counted the way the player channel counts them."""
+    ids = [v for v in {_pid(player), str(player.get("user_id") or "")} if v]
+    token_doc = await player_tokens_collection.find_one({"player_id": {"$in": ids}}, {"balance": 1})
+    balance = int((token_doc or {}).get("balance", 0) or 0)
     pending = await stats_requests_collection.find({
-        "$or": [{"player_id": pid}, {"player_id": uid}],
+        "player_id": {"$in": ids},
         "status": {"$in": ["Pending", "Assigned", "pending", "assigned"]},
         "token_deducted": {"$ne": True},
+        "submitted_by_role": {"$ne": "club"},     # paid from the club's wallet
     }, {"token_cost": 1}).to_list(length=200)
-    return sum(int(r.get("token_cost", 0)) for r in pending)
+    locked = sum(int(r.get("token_cost", 0) or 0) for r in pending)
+    return {"balance": balance, "locked": locked, "available": max(0, balance - locked)}
 
 
-def _portfolio_card(player: dict, token_doc: Optional[dict], manager_ids: Set[str], available: Optional[int] = None) -> dict:
+def _portfolio_card(player: dict, wallet: Optional[dict] = None, contract: Optional[dict] = None) -> dict:
     pid = _pid(player)
-    balance = int((token_doc or {}).get("balance", 0))
-    spendable = max(0, int(available if available is not None else balance))
+    wallet = wallet or {}
+    contract = contract or {}
+    position = player.get("position") or player.get("preferred_position") or player.get("preferredPosition") or ""
     return {
         "player_id": pid,
         "user_id": str(player.get("user_id") or pid),
         "name": _name(player) or "Unnamed Player",
         "first_name": player.get("first_name") or player.get("firstName") or "",
         "last_name": player.get("last_name") or player.get("lastName") or "",
-        "photo_url": player.get("photo_url") or player.get("photoUrl") or player.get("profile_photo") or player.get("profileImage") or player.get("avatar") or "",
-        "club": player.get("current_club") or player.get("club") or player.get("team_name") or player.get("teamName") or "Unattached",
-        "position": player.get("position") or player.get("preferred_position") or player.get("preferredPosition") or "—",
-        "position_category": player.get("position_category") or player.get("positionCategory") or player.get("position_group") or ("Goalkeeper" if "keeper" in str(player.get("position") or "").lower() else "Outfield"),
-        "playing_category": _category(player),
+        "photo_url": _photo(player),
+        "club": _club_name_of(player) or "Unattached",
+        "club_name": _club_name_of(player),
+        "club_id": _club_id_of(player),
+        "position": position,
+        "position_category": player.get("position_category") or player.get("positionCategory") or player.get("position_group")
+                             or ("Goalkeeper" if "keeper" in str(position).lower() else "Outfield"),
+        "playing_category": _pricing_level(player),
+        "pricing_level": _pricing_level(player),
         "level": player.get("playing_level") or player.get("playingLevel") or player.get("level") or "",
-        "nationality": player.get("nationality") or "",
-        "jersey_number": player.get("jersey_number") or player.get("jerseyNumber") or "",
-        "token_balance": balance,
-        "token_available": spendable,
+        "nationality": player.get("nationality") or player.get("country") or "",
+        "jersey_number": str(player.get("jersey_number") or player.get("jerseyNumber") or ""),
+        "phone": str(player.get("phone") or player.get("contact_phone") or ""),
+        "is_verified": bool(player.get("is_verified")),
+        "token_balance": int(wallet.get("balance", 0) or 0),
+        "token_locked": int(wallet.get("locked", 0) or 0),
+        "token_available": int(wallet.get("available", 0) or 0),
+        "contract_id": contract.get("contract_id") or player.get("content_manager_contract_id") or "",
+        "contract_status": str(contract.get("status") or player.get("content_manager_contract_status") or "active").lower(),
+        "contract_start_date": contract.get("start_date") or "",
+        "contract_end_date": contract.get("end_date") or "",
         "managed": True,
     }
+
+
+async def _active_contracts_by_player(user: dict) -> Dict[str, dict]:
+    docs = await content_manager_contracts_collection.find({
+        "manager_id": {"$in": list(_manager_identity(user))}, "status": {"$in": ["Active", "active"]},
+    }).sort("updated_at", -1).limit(1000).to_list(length=1000)
+    out: Dict[str, dict] = {}
+    for doc in docs:
+        for key in (doc.get("player_id"), doc.get("player_user_id")):
+            if key:
+                out.setdefault(str(key), doc)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -422,21 +514,17 @@ def _portfolio_card(player: dict, token_doc: Optional[dict], manager_ids: Set[st
 async def content_manager_me(request: Request):
     user = await _auth(request)
     players = await _managed_players(user)
-    token_balances = []
-    for p in players:
-        pid = _pid(p)
-        td = await player_tokens_collection.find_one({"$or": [{"player_id": pid}, {"player_id": str(p.get("user_id") or "")} ]}, {"balance": 1})
-        token_balances.append(int((td or {}).get("balance", 0)))
     return JSONResponse({
         "success": True,
         "manager": _ser({
             "id": _manager_id(user),
-            "name": user.get("name") or user.get("full_name") or user.get("email") or "Content Manager",
+            "name": _manager_name(user),
             "email": user.get("email") or "",
+            "phone": user.get("phone") or user.get("contact_phone") or "",
             "role": user.get("role") or "content_manager",
+            "avatar": user.get("avatar") or user.get("photo") or user.get("profile_picture") or "",
         }),
         "portfolio_count": len(players),
-        "players_with_tokens": sum(1 for b in token_balances if b > 0),
     })
 
 
@@ -447,51 +535,40 @@ async def content_manager_players(request: Request, q: str = "", limit: int = 20
     qn = (q or "").strip().lower()
     if qn:
         players = [p for p in players if qn in " ".join([
-            _name(p),
-            str(p.get("current_club") or p.get("club") or ""),
-            str(p.get("position") or p.get("preferred_position") or ""),
+            _name(p), _club_name_of(p), str(p.get("position") or p.get("preferred_position") or ""), _pid(p),
         ]).lower()]
     players.sort(key=lambda p: _name(p).lower())
+    contracts = await _active_contracts_by_player(user)
     cards = []
     for p in players[:max(1, min(limit, 500))]:
-        pid = _pid(p)
-        td = await player_tokens_collection.find_one({"$or": [{"player_id": pid}, {"player_id": str(p.get("user_id") or "")} ]}, {"balance": 1})
-        locked = await _legacy_locked_tokens(p)
-        cards.append(_portfolio_card(p, td, _manager_identity(user), max(0, int((td or {}).get("balance", 0)) - locked)))
-    return JSONResponse({"success": True, "players": cards, "count": len(cards)})
+        contract = next((contracts[i] for i in _player_ids(p) if i in contracts), None)
+        cards.append(_portfolio_card(p, await _wallet(p), contract))
+    return JSONResponse({"success": True, "players": _ser(cards), "count": len(cards)})
 
 
 @router.get("/content-manager/players/{uid}/tokens")
 async def content_manager_player_tokens(uid: str, request: Request):
     user = await _auth(request)
-    player = await _get_managed_player(user, uid)
-    pid = _pid(player)
-    td = await player_tokens_collection.find_one({"$or": [{"player_id": pid}, {"player_id": str(player.get("user_id") or "")} ]})
-    balance = int((td or {}).get("balance", 0))
-    pending = await stats_requests_collection.find({
-        "$or": [{"player_id": pid}, {"player_id": str(player.get("user_id") or "")}],
-        "status": {"$in": ["Pending", "Assigned", "pending", "assigned"]},
-    }, {"token_cost": 1, "token_deducted": 1}).to_list(length=200)
-    legacy_locked = sum(int(r.get("token_cost", 0)) for r in pending if r.get("token_deducted") is not True)
-    return JSONResponse({"success": True, "balance": balance, "locked_legacy": legacy_locked, "available": max(0, balance - legacy_locked)})
+    wallet = await _wallet(await _get_managed_player(user, uid))
+    return JSONResponse({"success": True, "balance": wallet["balance"], "locked_legacy": wallet["locked"],
+                         "locked": wallet["locked"], "available": wallet["available"]})
 
 
 # ---------------------------------------------------------------------------
-# Validated player statistics for social cards
+# Read-only player statistics (report and social cards)
 # ---------------------------------------------------------------------------
 
 @router.get("/content-manager/players/{uid}/stats")
 async def content_manager_player_stats(uid: str, request: Request, limit: int = 50):
-    user = await _auth(request)
-    player = await _get_player_for_manager_stats(uid)
+    await _auth(request)
+    player = await _find_player(uid)
     pid = _pid(player)
+    ids = [v for v in {pid, str(player.get("user_id") or "")} if v]
 
-    # Reuse the same persisted collections as the player dashboard. We project
-    # the approved/validated submission rows and their atomic events here so
-    # the manager card is sourced from player-visible data.
+    # The same persisted collections the player dashboard reads.
     rows = []
     if stat_submission_players_collection is not None and stat_submissions_collection is not None:
-        player_rows = await stat_submission_players_collection.find({"player_id": {"$in": [pid, str(player.get("user_id") or "")]}}).sort("created_at", -1).limit(max(1, min(limit * 2, 200))).to_list(length=200)
+        player_rows = await stat_submission_players_collection.find({"player_id": {"$in": ids}}).sort("created_at", -1).limit(max(1, min(limit * 2, 200))).to_list(length=200)
         sub_ids = [r.get("submission_id") for r in player_rows if r.get("submission_id") is not None]
         if sub_ids:
             submissions = await stat_submissions_collection.find({
@@ -515,11 +592,10 @@ async def content_manager_player_stats(uid: str, request: Request, limit: int = 
                     "performance_score": pr.get("performance_score") or sub.get("performance_score"),
                 })
 
-    # Fallback to the existing player_stats collection when normalized tracker
-    # rows are unavailable. This keeps older deployments usable.
+    # Older deployments keep one document per match in player_stats.
     if not rows and database is not None:
         legacy = database.get_collection("player_stats")
-        legacy_rows = await legacy.find({"$or": [{"player_id": pid}, {"player_id": str(player.get("user_id") or "")}]}).sort("match_date", -1).limit(max(1, min(limit, 100))).to_list(length=100)
+        legacy_rows = await legacy.find({"player_id": {"$in": ids}}).sort("match_date", -1).limit(max(1, min(limit, 100))).to_list(length=100)
         rows = [{
             "submission_id": str(r.get("_id", "")),
             "status": r.get("status", "completed"),
@@ -531,9 +607,11 @@ async def content_manager_player_stats(uid: str, request: Request, limit: int = 
             "performance_score": r.get("performance_score"),
         } for r in legacy_rows]
 
+    card = _portfolio_card(player)
+    card.pop("phone", None)     # read-only statistics never carry a player's contact details
     return JSONResponse({
         "success": True,
-        "player": _portfolio_card(player, None, _manager_identity(user)),
+        "player": _ser(card),
         "matches": _ser(rows),
         "count": len(rows),
         "source": "validated_player_visible_stats",
@@ -546,15 +624,6 @@ async def content_manager_player_stats(uid: str, request: Request, limit: int = 
 
 def _contract_manager_id(user: dict) -> str:
     return _manager_id(user)
-
-
-def _contract_name(player: dict) -> str:
-    return _name(player) or _pid(player)
-
-
-def _contract_filter_for_manager(manager_id: str) -> dict:
-    return {"manager_id": manager_id}
-
 
 
 def _verification_code() -> str:
@@ -695,7 +764,10 @@ async def content_manager_search_players(
         pos,cat,level,country,continent,region,state,lga,foot,height,weight,stats=vals(p)
         hay=" ".join([name,club,pos,cat,level,country,state,lga,pid]).lower()
         if needle and needle not in hay: continue
-        if not in_set(continent,continents) or not in_set(region,africa_regions) or not in_set(country,countries) or not in_set(state,states) or not in_set(lga,lgas): continue
+        # The country filter accepts a country name or its ISO code, whichever the player record stores.
+        country_code=str(p.get("country_code") or p.get("nationality_code") or "")
+        country_ok=not countries or in_set(country,countries) or bool(country_code and in_set(country_code,countries)) or bool(p.get("nationality") and in_set(str(p.get("nationality")),countries))
+        if not in_set(continent,continents) or not in_set(region,africa_regions) or not country_ok or not in_set(state,states) or not in_set(lga,lgas): continue
         if not in_set(level,levels) or not in_set(cat,position_categories) or not in_set(pos,positions): continue
         if preferred_foot and foot.lower()!=preferred_foot.lower(): continue
         age=age_of(p)
@@ -736,20 +808,21 @@ async def content_manager_search_players(
 @router.get("/content-manager/contracts")
 async def content_manager_contracts(request: Request, status: str = "", limit: int = 100):
     user = await _auth(request)
-    manager_id = _contract_manager_id(user)
-    query = _contract_filter_for_manager(manager_id)
+    query: Dict[str, Any] = {"manager_id": {"$in": list(_manager_identity(user))}}
     if status.strip():
         query["status"] = status.strip()
     docs = await content_manager_contracts_collection.find(query).sort("created_at", -1).limit(max(1, min(limit, 300))).to_list(length=max(1, min(limit, 300)))
-    managed = {_pid(p): p for p in await _managed_players(user)}
+    managed = {i: p for p in await _managed_players(user) for i in _player_ids(p)}
     out = []
     for doc in docs:
         pid = str(doc.get("player_id") or "")
         p = managed.get(pid, {})
         item = _ser(doc)
+        # The verification code is the player's proof of consent: it is never sent back to the manager.
+        item.pop("verification_code", None)
         item["player_name"] = _name(p) or doc.get("player_name") or pid
-        item["player_photo"] = p.get("photo_url") or p.get("photoUrl") or doc.get("player_photo") or ""
-        item["player_club"] = p.get("current_club") or p.get("club") or doc.get("player_club") or ""
+        item["player_photo"] = _photo(p) or doc.get("player_photo") or ""
+        item["player_club"] = _club_name_of(p) or doc.get("player_club") or ""
         item["player_position"] = p.get("position") or p.get("preferred_position") or doc.get("player_position") or ""
         out.append(item)
     return JSONResponse({"success": True, "contracts": out, "count": len(out)})
@@ -759,64 +832,91 @@ async def content_manager_contracts(request: Request, status: str = "", limit: i
 async def create_content_manager_contract(body: ContentManagerContractCreateBody, request: Request):
     user = await _auth(request)
     # Discovery proposals may target any eligible player, not only an existing portfolio member.
-    uid = str(body.player_id).strip()
-    player = None
-    for candidate in await players_collection.find({}).limit(5000).to_list(length=5000):
-        if uid in {_pid(candidate), str(candidate.get("user_id") or ""), str(candidate.get("player_id") or ""), str(candidate.get("_id") or "")}:
-            player = candidate
-            break
-    if not player:
-        raise HTTPException(status_code=404, detail="Player not found")
+    player = await _find_player(body.player_id)
     manager_id = _contract_manager_id(user)
     existing_any = await content_manager_contracts_collection.find_one({
-        "player_id": _pid(player),
-        "status": {"$in": ["Pending", "pending", "Active", "active"]},
+        "player_id": {"$in": list(_player_ids(player))},
+        "status": {"$in": OPEN_CONTRACT_STATUSES},
     })
     if existing_any:
-        if str(existing_any.get("manager_id") or "") == manager_id:
+        if str(existing_any.get("manager_id") or "") in _manager_identity(user):
             raise HTTPException(status_code=409, detail="You already have a pending or active content management relationship with this player")
         raise HTTPException(status_code=409, detail="This player already has a pending or active content management relationship")
     if not body.title.strip():
         raise HTTPException(status_code=422, detail="Contract title is required")
-    if body.start_date and body.end_date:
-        try:
-            s = datetime.fromisoformat(body.start_date); e = datetime.fromisoformat(body.end_date)
-            if e <= s:
-                raise HTTPException(status_code=422, detail="End date must be after start date")
-            try:
-                max_end = s.replace(year=s.year + 1)
-            except ValueError:
-                # February 29 has no matching date in a non-leap year.
-                max_end = s.replace(year=s.year + 1, month=2, day=28)
-            if e > max_end: raise HTTPException(status_code=422, detail="Contract duration cannot exceed 1 year")
-        except ValueError:
-            raise HTTPException(status_code=422, detail="Invalid contract date")
-    now = _now(); ref = f"CM-{now.strftime('%Y%m%d')}-{secrets.token_hex(4).upper()}"; code=_verification_code()
-    manager_name=user.get("name") or user.get("full_name") or user.get("email") or "Content Manager"
-    doc={"contract_id":ref,"manager_id":manager_id,"manager_name":manager_name,"player_id":_pid(player),"player_user_id":str(player.get("user_id") or _pid(player)),"player_name":_contract_name(player),"player_photo":player.get("photo_url") or player.get("photoUrl") or "","player_club":player.get("current_club") or player.get("club") or "","player_position":player.get("position") or player.get("preferred_position") or "","title":body.title.strip(),"start_date":body.start_date.strip(),"end_date":body.end_date.strip(),"responsibilities":body.responsibilities.strip(),"notes":body.notes.strip(),"message":body.message.strip(),"verification_code":code,"status":"Pending","relationship_type":"content_manager","created_at":now,"updated_at":now}
+    if not body.start_date.strip() or not body.end_date.strip():
+        raise HTTPException(status_code=422, detail="Start date and end date are required")
+    try:
+        s = datetime.fromisoformat(body.start_date.strip())
+        e = datetime.fromisoformat(body.end_date.strip())
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid contract date")
+    if e <= s:
+        raise HTTPException(status_code=422, detail="End date must be after start date")
+    try:
+        max_end = s.replace(year=s.year + 1)
+    except ValueError:
+        # February 29 has no matching date in a non-leap year.
+        max_end = s.replace(year=s.year + 1, month=2, day=28)
+    if e > max_end:
+        raise HTTPException(status_code=422, detail="Contract duration cannot exceed 1 year")
+
+    now = _now()
+    ref = f"CM-{now.strftime('%Y%m%d')}-{secrets.token_hex(4).upper()}"
+    code = _verification_code()
+    manager_name = _manager_name(user)
+    pid = _pid(player)
+    doc = {
+        "contract_id": ref, "manager_id": manager_id, "manager_name": manager_name,
+        "player_id": pid, "player_user_id": str(player.get("user_id") or pid),
+        "player_name": _name(player) or pid, "player_photo": _photo(player),
+        "player_club": _club_name_of(player),
+        "player_position": player.get("position") or player.get("preferred_position") or "",
+        "title": body.title.strip(), "start_date": body.start_date.strip(), "end_date": body.end_date.strip(),
+        "responsibilities": body.responsibilities.strip(), "notes": body.notes.strip(), "message": body.message.strip(),
+        "verification_code": code, "status": "Pending", "relationship_type": "content_manager",
+        "created_at": now, "updated_at": now,
+    }
     await content_manager_contracts_collection.insert_one(doc)
     if notifications_collection is not None:
-        await notifications_collection.insert_one({"unique_id":_pid(player),"player_id":_pid(player),"user_type":"player","type":"content_manager_contract","title":"Content Management Agreement","message":f"{manager_name} sent you a content management agreement for review. Verification code: {code}","reference_id":ref,"read":False,"created_at":now})
-    return JSONResponse({"success":True,"contract":_ser(doc),"message":"Content management agreement sent to the player"})
+        await notifications_collection.insert_one({
+            "unique_id": pid, "player_id": pid, "user_type": "player", "type": "content_manager_contract",
+            "title": "Content Management Agreement",
+            "message": f"{manager_name} sent you a content management agreement for review. Verification code: {code}",
+            "reference_id": ref, "read": False, "created_at": now,
+        })
+    public = _ser(doc)
+    public.pop("verification_code", None)
+    return JSONResponse({"success": True, "contract": public, "message": "Content management agreement sent to the player"})
 
 
 @router.post("/content-manager/contracts/{contract_id}/terminate")
 async def terminate_content_manager_contract(contract_id: str, body: ContentManagerContractTerminateBody, request: Request):
     user = await _auth(request)
-    manager_id = _contract_manager_id(user)
-    doc = await content_manager_contracts_collection.find_one({"manager_id": manager_id, "contract_id": contract_id})
+    manager_ids = list(_manager_identity(user))
+    doc = await content_manager_contracts_collection.find_one({"manager_id": {"$in": manager_ids}, "contract_id": contract_id})
     if not doc:
         raise HTTPException(status_code=404, detail="Content management agreement not found")
     if str(doc.get("status", "")).lower() not in {"active", "pending"}:
         raise HTTPException(status_code=400, detail="Only active or pending agreements can be terminated")
     now = _now()
     status = "Terminated" if str(doc.get("status", "")).lower() == "active" else "Withdrawn"
-    await content_manager_contracts_collection.update_one({"_id": doc["_id"]}, {"$set": {"status": status, "terminated_by": "content_manager", "termination_reason": body.reason.strip(), "terminated_at": now, "updated_at": now}})
+    await content_manager_contracts_collection.update_one({"_id": doc["_id"]}, {"$set": {
+        "status": status, "terminated_by": "content_manager", "termination_reason": body.reason.strip(),
+        "terminated_at": now, "updated_at": now}})
     if status == "Terminated":
+        # Only this player's link to this manager is removed.
+        player_keys = [v for v in {str(doc.get("player_id") or ""), str(doc.get("player_user_id") or "")} if v]
         try:
-            await players_collection.update_one({"$or":[{"player_id":str(doc.get("player_id") or "")},{"user_id":str(doc.get("player_id") or "")},{"content_manager_id":manager_id}]},{"$unset":{"content_manager_id":"","content_manager_assigned_at":"","content_manager_contract_id":""}})
+            await players_collection.update_many(
+                {"$and": [{"$or": [{"player_id": {"$in": player_keys}}, {"user_id": {"$in": player_keys}}]},
+                          {"content_manager_id": {"$in": manager_ids}}]},
+                {"$unset": {"content_manager_id": "", "content_manager_assigned_at": "",
+                            "content_manager_contract_id": "", "content_manager_contract_status": ""},
+                 "$set": {"updated_at": now}})
         except Exception:
-            pass
+            if logger:
+                logger.exception("content manager link could not be removed for contract %s", contract_id)
     if notifications_collection is not None:
         await notifications_collection.insert_one({
             "unique_id": str(doc.get("player_id") or ""), "player_id": str(doc.get("player_id") or ""), "user_type": "player",
@@ -824,8 +924,9 @@ async def terminate_content_manager_contract(contract_id: str, body: ContentMana
             "message": f"The content management agreement {contract_id} was {status.lower()} by the content manager.",
             "reference_id": contract_id, "read": False, "created_at": now,
         })
-    updated = await content_manager_contracts_collection.find_one({"_id": doc["_id"]})
-    return JSONResponse({"success": True, "contract": _ser(updated)})
+    updated = _ser(await content_manager_contracts_collection.find_one({"_id": doc["_id"]}))
+    updated.pop("verification_code", None)
+    return JSONResponse({"success": True, "contract": updated})
 
 
 # ---------------------------------------------------------------------------
@@ -833,7 +934,7 @@ async def terminate_content_manager_contract(contract_id: str, body: ContentMana
 # ---------------------------------------------------------------------------
 
 async def _ensure_manager_stats_status_notifications(user: dict) -> None:
-    """Create one professional manager notification for each request status transition."""
+    """Create one manager notification for each status change of a request the manager submitted."""
     if stats_requests_collection is None or notifications_collection is None:
         return
     manager_ids = list(_manager_identity(user))
@@ -847,30 +948,30 @@ async def _ensure_manager_stats_status_notifications(user: dict) -> None:
             "Verified", "verified", "Approved", "approved", "Rejected", "rejected", "Cancelled", "cancelled",
         ]},
     }).sort("updated_at", -1).limit(100).to_list(length=100)
+    labels = {
+        "assigned": ("Stats Request Assigned", "has been assigned to a data collection officer."),
+        "in_progress": ("Stats Tracking In Progress", "is now being tracked."),
+        "completed": ("Stats Tracking Completed", "has been completed; the match result and statistics are available."),
+        "verified": ("Match Statistics Verified", "has been verified; the statistics are available."),
+        "approved": ("Match Statistics Approved", "has been approved; the statistics are available."),
+        "rejected": ("Stats Request Rejected", "was rejected. Any tokens due back have been returned to the wallet that paid."),
+        "cancelled": ("Stats Request Cancelled", "was cancelled. Any tokens due back have been returned to the wallet that paid."),
+    }
     for req in reqs:
-        status = str(req.get("status") or "").strip().lower()
+        status = str(req.get("status") or "").strip().lower().replace(" ", "_")
         ref = str(req.get("reference_id") or req.get("request_id") or req.get("_id") or "")
         if not status or not ref:
             continue
         event_key = f"manager_stats_request_status:{manager_id}:{ref}:{status}"
-        if await notifications_collection.find_one({
-            "manager_id": manager_id, "type": "stats_request_status", "event_key": event_key,
-        }):
+        if await notifications_collection.find_one({"type": "stats_request_status", "event_key": event_key}):
             continue
-        labels = {
-            "assigned": ("Stats Request Assigned", "A stats request you submitted has been assigned for processing."),
-            "in_progress": ("Stats Tracking In Progress", "A player match-statistics request is now being processed."),
-            "completed": ("Stats Tracking Completed", "A stats request has completed processing; the player's match result and statistics are now available."),
-            "verified": ("Match Statistics Verified", "A player's match statistics have been verified and are now available in the shared statistics pipeline."),
-            "approved": ("Match Statistics Approved", "A player's match statistics have been approved and are now available."),
-            "rejected": ("Stats Request Rejected", "A stats request was rejected. Review the request activity for the latest status."),
-            "cancelled": ("Stats Request Cancelled", "A stats request was cancelled. Any applicable player-wallet refund has been recorded."),
-        }
-        title, message = labels.get(status, ("Stats Request Updated", f"Stats request {ref} changed to {req.get('status')}."))
+        title, ending = labels.get(status, ("Stats Request Updated", f"changed to {req.get('status')}."))
+        fixture = f"{req.get('home_team') or 'Home'} vs {req.get('away_team') or 'Away'}"
         await notifications_collection.insert_one({
             "unique_id": manager_id, "manager_id": manager_id, "user_id": manager_id,
             "user_type": "content_manager", "type": "stats_request_status", "title": title,
-            "message": message, "reference_id": ref, "player_id": str(req.get("player_id") or ""),
+            "message": f"Stats request {ref} ({fixture}) {ending}", "reference_id": ref,
+            "match_id": str(req.get("match_id") or ""), "player_id": str(req.get("player_id") or ""),
             "request_status": req.get("status"), "event_key": event_key, "read": False, "created_at": _now(),
         })
 
@@ -890,7 +991,11 @@ def _manager_notification_filter(user: dict) -> dict:
 @router.get("/content-manager/notifications")
 async def content_manager_notifications(request: Request, limit: int = 100):
     user = await _auth(request)
-    await _ensure_manager_stats_status_notifications(user)
+    try:
+        await _ensure_manager_stats_status_notifications(user)
+    except Exception:
+        if logger:
+            logger.exception("content manager status notifications could not be prepared")
     docs = await notifications_collection.find(_manager_notification_filter(user)).sort("created_at", -1).limit(max(1, min(limit, 200))).to_list(length=200)
     return JSONResponse({"success": True, "notifications": _ser(docs)})
 
@@ -919,315 +1024,317 @@ async def content_manager_notification_read(notif_id: str, request: Request):
 
 
 # ---------------------------------------------------------------------------
+# Matches linked to managed players
+# ---------------------------------------------------------------------------
+
+@router.get("/content-manager/linked-matches")
+async def content_manager_linked_matches(request: Request):
+    """Upcoming matches the clubs have linked to the manager's players (matchday squad or
+    submitted lineup), read through the player channel so the match ID, side, venue and
+    "already requested" flag are exactly what the player sees."""
+    user = await _auth(request)
+    players = await _managed_players(user)
+    channel = _player_channel()
+    rows: List[dict] = []
+    for player in players:
+        pid = _pid(player)
+        try:
+            selections = await channel.player_matchday_selections(pid, player, 30)
+        except HTTPException:
+            selections = []
+        for selection in selections:
+            rows.append({
+                **selection,
+                "source": "matchday_selection",
+                "player_id": pid,
+                "player_name": _name(player) or pid,
+                "player_photo": _photo(player),
+                "player_position": player.get("position") or player.get("preferred_position") or "",
+                "player_club": _club_name_of(player),
+                "pricing_level": _pricing_level(player),
+            })
+    rows.sort(key=lambda r: (str(r.get("match_date") or "9999"), str(r.get("match_time") or "99:99"), str(r.get("player_name") or "")))
+    return JSONResponse({"success": True, "matches": _ser(rows), "count": len(rows)})
+
+
+# ---------------------------------------------------------------------------
 # Request history
 # ---------------------------------------------------------------------------
+
+def _request_kind(row: dict) -> str:
+    """'club' for a club's request (team and/or its players); 'player' for a player's own request."""
+    if row.get("source") == "match_centre":
+        return "club"
+    if str(row.get("submitted_by_role") or "").lower() == "club":
+        return "club"
+    return "player"
+
 
 @router.get("/content-manager/stats/requests")
 async def content_manager_requests(request: Request, limit: int = 200):
     user = await _auth(request)
+    manager_ids = _manager_identity(user)
     managed = await _managed_players(user)
-    ids = list({v for p in managed for v in (_pid(p), str(p.get("user_id") or "")) if v})
-    if not ids:
-        return JSONResponse({"success": True, "requests": []})
-    reqs = await stats_requests_collection.find({"player_id": {"$in": ids}}).sort("submitted_at", -1).limit(max(1, min(limit, 500))).to_list(length=500)
-    by_id = {_pid(p): p for p in managed}
+    by_id = {i: p for p in managed for i in _player_ids(p)}
+    cap = max(1, min(limit, 500))
+    try:
+        await sweep_expired_requests()
+    except Exception:
+        if logger:
+            logger.exception("expired stats requests could not be swept")
+
+    rows: Dict[str, dict] = {}
+    if by_id:
+        for r in await stats_requests_collection.find({"player_id": {"$in": list(by_id)}}).sort("submitted_at", -1).limit(cap).to_list(length=cap):
+            rows[str(r.get("_id"))] = r
+    # Club requests this manager submitted.
+    for r in await stats_requests_collection.find({"manager_id": {"$in": list(manager_ids)}}).sort("submitted_at", -1).limit(cap).to_list(length=cap):
+        rows.setdefault(str(r.get("_id")), r)
+    docs = sorted(rows.values(), key=lambda r: str(r.get("submitted_at") or r.get("created_at") or ""), reverse=True)[:cap]
+
+    try:
+        await hydrate_stats_rows(
+            docs, players=players_collection, clubs=clubs_collection,
+            matches=database["matches"], venues=venues_collection,
+            dcos=database["dco"], supervisors=database["supervisors"])
+    except Exception:
+        if logger:
+            logger.exception("content manager request rows could not be hydrated")
+
     out = []
-    for r in reqs:
-        p = by_id.get(str(r.get("player_id")), {})
-        out.append({
-            **_ser(r),
-            "player_name": _name(p),
-            "player_photo": p.get("photo_url") or p.get("photoUrl") or "",
-            "player_club": p.get("current_club") or p.get("club") or "",
-            "player_position": p.get("position") or p.get("preferred_position") or "",
+    for r in docs:
+        p = by_id.get(str(r.get("player_id") or ""), {})
+        kind = _request_kind(r)
+        item = _ser(r)
+        item.pop("claim_keys", None)
+        if kind == "club" and str(r.get("manager_id") or "") not in manager_ids:
+            # A club's own request that happens to cover a managed player: the club's contact stays private.
+            item.pop("contact_phone", None)
+            item.pop("opponent_contact_phone", None)
+        dco_id = r.get("assigned_dco_id") or r.get("dco_id")
+        if dco_id and not isinstance(r.get("dco"), dict):
+            item["dco"] = _ser({"id": dco_id, "name": r.get("assigned_dco_name") or dco_id, "assigned_at": r.get("assigned_at")})
+        item.update({
+            "request_kind": kind,
+            "submitted_by_manager": str(r.get("manager_id") or "") in manager_ids,
+            "player_name": item.get("player_name") or _name(p),
+            "player_photo": _photo(p),
+            "player_club": _club_name_of(p) or item.get("club_name") or "",
+            "player_position": item.get("player_position") or p.get("position") or p.get("preferred_position") or "",
         })
-    return JSONResponse({"success": True, "requests": out})
+        out.append(item)
+    return JSONResponse({"success": True, "requests": out, "count": len(out)})
 
 
 # ---------------------------------------------------------------------------
-# Single/bulk stats request submission using PLAYER wallets
+# Player stats requests — submitted through the player channel
 # ---------------------------------------------------------------------------
+
+def _merge_items(body: BulkStatsRequestBody) -> List[ManagedPlayerRequestItem]:
+    """One entry per player; the older player_ids / heatmap_player_ids / jersey_numbers shape is folded in."""
+    items: Dict[str, ManagedPlayerRequestItem] = {}
+    for item in body.players:
+        pid = str(item.player_id or "").strip()
+        if pid and pid not in items:
+            items[pid] = item
+    heat = {str(v) for v in body.heatmap_player_ids}
+    for raw in body.player_ids:
+        pid = str(raw or "").strip()
+        if pid and pid not in items:
+            items[pid] = ManagedPlayerRequestItem(player_id=pid, heatmap=pid in heat,
+                                                 jersey_number=str(body.jersey_numbers.get(pid) or ""))
+    return list(items.values())
+
 
 @router.post("/content-manager/stats/requests/bulk")
 async def submit_bulk_stats_requests(body: BulkStatsRequestBody, request: Request):
+    """Request match statistics for one or more managed players on one fixture.
+
+    Every player is first checked through the player channel without charging anyone
+    (club, venue, request window, canonical match, wallet, duplicates). Only when every
+    player passes are the requests created — each one by the same function the player
+    dashboard uses, so nothing about a request differs by who typed it in."""
     user = await _auth(request)
-    requested_ids = []
-    for raw in body.player_ids:
-        v = str(raw or "").strip()
-        if v and v not in requested_ids:
-            requested_ids.append(v)
-    if not requested_ids:
+    items = _merge_items(body)
+    if not items:
         raise HTTPException(status_code=400, detail="Select at least one managed player")
-    if len(requested_ids) > 100:
-        raise HTTPException(status_code=400, detail="A maximum of 100 players can be submitted at once")
-    if not body.match_date or not body.match_time or not body.home_team.strip() or not body.away_team.strip() or not body.venue_state.strip() or not body.venue_address.strip() or not body.contact_phone.strip():
-        raise HTTPException(status_code=422, detail="Match date, kickoff time, both teams, venue address/state and contact phone are required")
-    try:
-        kickoff_at = validate_stats_window(body.match_date, body.match_time, body.match_timezone, 12, 24)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    try:
-        matches_col = database["matches"] if database is not None else None
-    except Exception:
-        matches_col = None
-    players = [await _get_managed_player(user, uid) for uid in requested_ids]
-    attached = []
-    for player_doc in players:
-        cid = str(player_doc.get("club_id") or player_doc.get("current_club_id") or "").strip()
-        cname = str(player_doc.get("current_club") or player_doc.get("club_name") or player_doc.get("club") or "").strip()
-        if cname.casefold() in {"unattached", "none", "n/a", "free agent"}:
-            cname = ""
-        club_doc = await resolve_registered_club(clubs_collection, cid, cname) if (cid or cname) else None
-        if (cid or (cname and cname.casefold() not in {"unattached", "none", "n/a", "free agent"})) and not club_doc:
-            raise HTTPException(status_code=409, detail=f"The registered club attached to {_name(player_doc) or _pid(player_doc)} could not be verified. Update the player profile or club registration before submitting this request.")
-        attached.append(club_doc or {"club_id": cid, "club_name": cname})
-    club_keys = {str(x.get("club_id") or x.get("club_name") or "").casefold() for x in attached if x.get("club_id") or x.get("club_name")}
-    if len(club_keys) > 1:
-        raise HTTPException(status_code=422, detail="Selected players belong to different clubs. Submit separate requests for each club so the correct club is read-only for each fixture.")
-    player_club = attached[0] if attached else {}
-    player_club_id = str(player_club.get("club_id") or "")
-    player_club_name = str(player_club.get("club_name") or "")
-    side = "away" if str(body.player_represents or "home").lower() == "away" else "home"
-    if player_club_name:
-        if side == "home":
-            body.home_team = player_club_name
-            body.home_club_id = player_club_id or body.home_club_id
-            opponent = await resolve_registered_club(clubs_collection, body.away_club_id, body.away_team)
-            if not opponent or (player_club_id and opponent["club_id"] == player_club_id):
-                raise HTTPException(status_code=422, detail="Select a different opposition club from the registered club directory.")
-            body.away_team = opponent["club_name"]; body.away_club_id = opponent["club_id"]
-        else:
-            body.away_team = player_club_name
-            body.away_club_id = player_club_id or body.away_club_id
-            opponent = await resolve_registered_club(clubs_collection, body.home_club_id, body.home_team)
-            if not opponent or (player_club_id and opponent["club_id"] == player_club_id):
-                raise HTTPException(status_code=422, detail="Select a different opposition club from the registered club directory.")
-            body.home_team = opponent["club_name"]; body.home_club_id = opponent["club_id"]
-    else:
-        home_club = await resolve_registered_club(clubs_collection, body.home_club_id, body.home_team)
-        away_club = await resolve_registered_club(clubs_collection, body.away_club_id, body.away_team)
-        if not home_club or not away_club or home_club["club_id"] == away_club["club_id"]:
-            raise HTTPException(status_code=422, detail="Select two different clubs from the registered club directory.")
-        body.home_team = home_club["club_name"]; body.home_club_id = home_club["club_id"]
-        body.away_team = away_club["club_name"]; body.away_club_id = away_club["club_id"]
-    venue_data = await resolve_registered_venue(venues_collection, body.venue_id) if body.venue_id else None
-    if body.venue_id and not venue_data:
-        raise HTTPException(status_code=422, detail="The selected venue is no longer available. Search and select it again.")
-    if venue_data:
-        body.venue_name = venue_data["venue_name"]
-        body.venue_address = venue_data["venue_address"] or body.venue_address
-        body.venue_detailed_address = venue_data["venue_detailed_address"] or body.venue_detailed_address
-        body.venue_country = venue_data["venue_country"] or body.venue_country
-        body.venue_country_code = venue_data["venue_country_code"] or body.venue_country_code
-        body.venue_state = venue_data["venue_state"] or body.venue_state
-        body.venue_lga = venue_data["venue_lga"] or body.venue_lga
-        body.venue_city = venue_data["venue_city"] or body.venue_city
-        body.venue_region = venue_data["venue_region"] or body.venue_region
-        body.venue_province = venue_data["venue_province"] or body.venue_province
-    match_id = await resolve_match_id(body.match_date, body.home_team, body.away_team, body.match_id,
-                                      [matches_col])
-    await ensure_stats_request_indexes(stats_requests_collection)
-    for player_doc in players:
-        pid = _pid(player_doc)
-        duplicate = await find_duplicate_stats_request(stats_requests_collection, match_id, player_id=pid, match_date=body.match_date, home_team=body.home_team, away_team=body.away_team)
-        if duplicate:
-            raise HTTPException(status_code=409, detail={
-                "code": "DUPLICATE_STATS_REQUEST",
-                "message": f"A stats request already exists for player {_name(player_doc) or pid} in this match.",
-                "match_id": match_id,
-                "reference_id": duplicate.get("reference_id") or duplicate.get("request_id"),
-                "status": duplicate.get("status", "Pending"),
-            })
-    heatmap_ids = {str(v) for v in body.heatmap_player_ids}
-    plans = []
-    total_cost = 0
-    for p in players:
-        heatmap = _pid(p) in heatmap_ids or str(p.get("user_id") or "") in heatmap_ids
-        cost = int(pricing_service.get_player_stats_request_quote(_category(p), heatmap).get("total", 0))
-        plans.append((p, heatmap, cost))
-        total_cost += cost
+    if len(items) > MAX_PLAYERS_PER_SUBMISSION:
+        raise HTTPException(status_code=400, detail=f"A maximum of {MAX_PLAYERS_PER_SUBMISSION} players can be submitted at once")
 
-    # Validate every wallet before mutating any wallet.
-    wallets: Dict[str, dict] = {}
-    for p, _, _ in plans:
-        pid = _pid(p)
-        td = await player_tokens_collection.find_one({"$or": [{"player_id": pid}, {"player_id": str(p.get("user_id") or "")} ]})
-        wallets[pid] = td or {}
-        balance = int((td or {}).get("balance", 0))
-        locked = await _legacy_locked_tokens(p)
-        available = max(0, balance - locked)
-        requested_cost = int(pricing_service.get_player_stats_request_quote(_category(p), (pid in heatmap_ids or str(p.get("user_id") or "") in heatmap_ids)).get("total", 0))
-        if available < requested_cost:
-            raise HTTPException(status_code=402, detail=f"Insufficient available tokens for {_name(p) or pid}. Available: {available}")
+    managed = await _managed_players(user)
+    players = [(item, await _get_managed_player(user, item.player_id, managed)) for item in items]
+    # One fixture has one "own" side, so every player must belong to the same registered club.
+    clubs = {(_club_id_of(p) or _club_name_of(p).casefold()) for _, p in players}
+    if len(clubs) > 1:
+        raise HTTPException(status_code=422, detail="The selected players belong to different clubs. Submit one request per club so each player's own club sits on the correct side of the fixture.")
 
-    created: List[dict] = []
-    debited: List[tuple[str, int]] = []
-    try:
-        for p, heatmap, cost in plans:
-            pid = _pid(p)
-            uid = str(p.get("user_id") or pid)
-            # Atomic conditional decrement: concurrency-safe and never negative.
-            td = wallets[pid]
-            selector = {"_id": td["_id"], "balance": {"$gte": cost}} if td.get("_id") is not None else {"player_id": pid, "balance": {"$gte": cost}}
-            result = await adjust_token_wallet(
-                player_tokens_collection, {k: v for k, v in selector.items() if k != "balance"},
-                balance_delta=-cost, updated_at=_now(), minimum_balance=cost,
-            )
-            if result.modified_count != 1:
-                raise HTTPException(status_code=409, detail=f"Token balance changed while submitting for {_name(p) or pid}; nothing else was submitted")
-            debited.append((pid, cost, td.get("_id")))
+    channel = _player_channel()
+    actor = _actor(user)
+    fixture = {key: getattr(body, key) for key in _FIXTURE_FIELDS}
 
-            ref_id = _request_ref()
-            req_doc = {
-                "player_id": pid,
-                "user_id": uid,
-                "match_id": match_id,
-                "match_timezone": body.match_timezone or "Africa/Lagos",
-                "kickoff_at": kickoff_at,
-                "reference_id": ref_id,
-                "request_id": ref_id,
-                "home_team": body.home_team.strip(),
-                "away_team": body.away_team.strip(),
-                "home_club_id": body.home_club_id or "",
-                "away_club_id": body.away_club_id or "",
-                "venue_id": body.venue_id or "",
-                "venue_name": body.venue_name or body.venue_address,
-                "match_date": body.match_date,
-                "match_time": body.match_time,
-                "jersey_number": str(body.jersey_numbers.get(pid) or body.jersey_numbers.get(uid) or p.get("jersey_number") or p.get("jerseyNumber") or ""),
-                "player_represents": body.player_represents or "home",
-                "match_type": body.match_type or "League",
-                "heatmap": heatmap,
-                "heatmap_required": heatmap,
-                "token_cost": cost,
-                "token_deducted": True,
-                "deducted_from_player_wallet": True,
-                "submitted_by": _manager_id(user),
-                "submitted_by_role": _manager_role(user),
-                "submitted_via": "content_manager_dashboard",
-                "manager_id": _manager_id(user),
-                "venue_address": body.venue_address.strip(),
-                "venue_country": body.venue_country.strip(),
-                "venue_country_code": body.venue_country_code.strip().upper(),
-                "venue_state": body.venue_state.strip(),
-                "venue_lga": body.venue_lga.strip(),
-                "venue_city": body.venue_city.strip(),
-                "venue_region": body.venue_region.strip(),
-                "venue_province": body.venue_province.strip(),
-                "venue_detailed_address": body.venue_detailed_address.strip() or body.venue_address.strip(),
-                "venue_type": (venue_data or {}).get("venue_type", ""),
-                "venue_capacity": (venue_data or {}).get("venue_capacity"),
-                "venue_gps_lat": (venue_data or {}).get("venue_gps_lat"),
-                "venue_gps_lng": (venue_data or {}).get("venue_gps_lng"),
-                "contact_phone": body.contact_phone.strip(),
-                "status": "Pending",
-                "submitted_at": _now(),
-                "created_at": _now(),
-            }
-            insert_result = await stats_requests_collection.insert_one(req_doc)
-            req_doc["_id"] = insert_result.inserted_id
-            created.append(req_doc)
+    def player_body(item: ManagedPlayerRequestItem):
+        return channel.StatsRequestBody(
+            **fixture, heatmap=bool(item.heatmap), jersey_number=str(item.jersey_number or "").strip(),
+            player_position=str(item.player_position or "").strip(), squad_role=str(item.squad_role or "").strip())
 
-            if token_transactions_collection is not None:
-                await token_transactions_collection.insert_one({
-                    "player_id": pid,
-                    "unique_id": pid,
-                    "user_type": "player",
-                    "type": "debit",
-                    "amount": f"-{cost}",
-                    "tokens_debited": cost,
-                    "description": f"Stats request submitted by content manager — {cost} token(s)",
-                    "status": "completed",
-                    "reference_id": ref_id,
-                    "manager_id": _manager_id(user),
-                    "created_at": _now(),
-                })
+    # Phase 1 — check everyone, change nothing.
+    failed, total_cost = [], 0
+    for item, player in players:
+        pid = _pid(player)
+        try:
+            checked = _payload(await channel.submit_player_stats_request(pid, player_body(item), actor=actor, dry_run=True))
+            total_cost += int(checked.get("token_cost") or 0)
+        except HTTPException as exc:
+            failed.append({"player_id": pid, "player_name": _name(player) or pid, "status": exc.status_code,
+                           "code": _error_code(exc), "message": _error_text(exc)})
+    if failed:
+        status = failed[0]["status"] if len({f["status"] for f in failed}) == 1 else 409
+        summary = "; ".join(f"{f['player_name']}: {f['message']}" for f in failed)
+        raise HTTPException(status_code=status, detail={
+            "code": "STATS_REQUEST_NOT_SUBMITTED",
+            "message": f"Nothing was submitted. {summary}",
+            "failed": failed,
+        })
 
-            if notifications_collection is not None:
-                await notifications_collection.insert_one({
-                    "unique_id": pid,
-                    "player_id": pid,
-                    "user_type": "player",
-                    "type": "stats_request",
-                    "title": "Stats Request Submitted",
-                    "message": f"A content manager submitted a {body.match_type or 'match'} stats request for you. {cost} token(s) were deducted from your wallet.",
-                    "reference_id": ref_id,
-                    "read": False,
-                    "created_at": _now(),
-                })
-
-    except HTTPException:
-        # Compensating rollback for already-debited players.
-        for pid, cost, wallet_id in debited:
-            try:
-                wallet_filter = {"_id": wallet_id} if wallet_id is not None else {"player_id": pid}
-                await adjust_token_wallet(player_tokens_collection, wallet_filter, balance_delta=cost, updated_at=_now())
-            except Exception:
-                if logger:
-                    logger.exception("content-manager token rollback failed for %s", pid)
-        for doc in created:
-            try:
-                await stats_requests_collection.delete_one({"_id": doc.get("_id")})
-            except Exception:
-                pass
-        raise
-    except Exception as exc:
-        for pid, cost, wallet_id in debited:
-            try:
-                wallet_filter = {"_id": wallet_id} if wallet_id is not None else {"player_id": pid}
-                await adjust_token_wallet(player_tokens_collection, wallet_filter, balance_delta=cost, updated_at=_now())
-            except Exception:
-                if logger:
-                    logger.exception("content-manager token rollback failed for %s", pid)
-        for doc in created:
-            try:
-                await stats_requests_collection.delete_one({"_id": doc.get("_id")})
-            except Exception:
-                pass
-        if is_duplicate_key_error(exc):
-            raise HTTPException(status_code=409, detail={"code": "DUPLICATE_STATS_REQUEST", "message": "A stats request already exists for one or more selected players in this match."})
-        if logger:
-            logger.exception("submit_bulk_stats_requests error")
-        raise HTTPException(status_code=500, detail="Unable to complete the bulk stats request")
-
+    # Phase 2 — create each request through the player channel.
+    created, failed = [], []
+    for item, player in players:
+        pid = _pid(player)
+        try:
+            result = _payload(await channel.submit_player_stats_request(pid, player_body(item), actor=actor))
+            created.append({"player_id": pid, "player_name": _name(player) or pid,
+                            "reference_id": result.get("reference_id"), "request_id": result.get("reference_id"),
+                            "match_id": result.get("match_id"), "token_cost": int(result.get("token_cost") or 0),
+                            "status": result.get("status") or "Pending"})
+        except HTTPException as exc:
+            # Something changed between the check and the save (for example another dashboard
+            # requested the same player). The requests already created stay valid.
+            failed.append({"player_id": pid, "player_name": _name(player) or pid, "status": exc.status_code,
+                           "code": _error_code(exc), "message": _error_text(exc)})
+    if not created:
+        raise HTTPException(status_code=failed[0]["status"], detail={
+            "code": "STATS_REQUEST_NOT_SUBMITTED",
+            "message": "Nothing was submitted. " + "; ".join(f"{f['player_name']}: {f['message']}" for f in failed),
+            "failed": failed,
+        })
+    spent = sum(c["token_cost"] for c in created)
+    message = f"{len(created)} stats request(s) submitted. {spent} token(s) deducted from the players' own wallets."
+    if failed:
+        message += f" {len(failed)} could not be submitted."
     return JSONResponse({
-        "success": True,
-        "count": len(created),
-        "total_token_cost": total_cost,
-        "requests": _ser(created),
-        "message": f"{len(created)} stats request(s) submitted successfully. {total_cost} player token(s) deducted.",
+        "success": not failed, "count": len(created), "total_token_cost": spent,
+        "match_id": created[0].get("match_id"), "requests": created, "failed": failed, "message": message,
     })
 
 
 @router.delete("/content-manager/stats/requests/{ref_id}")
 async def cancel_manager_request(ref_id: str, request: Request):
+    """Cancel a pending request: a managed player's own request (player channel), or a club
+    request this manager submitted (club channel). Refunds follow that channel's rule."""
     user = await _auth(request)
     req = await stats_requests_collection.find_one({"$or": [{"reference_id": ref_id}, {"request_id": ref_id}]})
     if not req:
         raise HTTPException(status_code=404, detail="Stats request not found")
-    await _get_managed_player(user, str(req.get("player_id") or ""))
-    if str(req.get("status", "")).lower() != "pending":
-        raise HTTPException(status_code=400, detail="Only pending requests can be cancelled")
-    refunded = int(req.get("token_cost", 0))
-    pid = str(req.get("player_id") or "")
-    managed_player = await _get_managed_player(user, pid)
-    wallet_ids = [pid, str(managed_player.get("user_id") or "")]
-    if req.get("token_deducted") is True and refunded:
-        await adjust_token_wallet(player_tokens_collection, {"$or": [{"player_id": v} for v in wallet_ids if v]}, balance_delta=refunded, updated_at=_now())
-        if token_transactions_collection is not None:
-            await token_transactions_collection.insert_one({
-                "player_id": pid, "unique_id": pid, "user_type": "player", "type": "refund",
-                "amount": f"+{refunded}", "tokens_credited": refunded,
-                "description": f"Stats request cancellation refund — {refunded} token(s)",
-                "status": "completed", "reference_id": ref_id, "manager_id": _manager_id(user), "created_at": _now(),
+    actor = _actor(user)
+    if _request_kind(req) == "club":
+        if str(req.get("manager_id") or "") not in _manager_identity(user):
+            raise HTTPException(status_code=403, detail="This request belongs to the club; only the club can cancel it")
+        club_uid = str(req.get("club_id") or req.get("user_id") or "")
+        result = _payload(await _club_channel().cancel_club_stats_request_for(club_uid, ref_id, actor=actor))
+        return JSONResponse({"success": True, "refunded": int(result.get("tokens_refunded") or 0),
+                             "reference_id": result.get("reference_id") or ref_id, "request_kind": "club"})
+    player = await _get_managed_player(user, str(req.get("player_id") or ""))
+    result = _payload(await _player_channel().cancel_player_stats_request(_pid(player), ref_id, actor=actor))
+    return JSONResponse({"success": True, "refunded": int(result.get("refunded") or 0),
+                         "reference_id": ref_id, "request_kind": "player"})
+
+
+# ---------------------------------------------------------------------------
+# Club stats requests — submitted through the club channel
+# ---------------------------------------------------------------------------
+
+async def _manager_clubs(user: dict, managed: Optional[List[dict]] = None) -> Dict[str, dict]:
+    """The registered clubs a manager may act for: the clubs their managed players belong to."""
+    channel = _club_channel()
+    clubs: Dict[str, dict] = {}
+    seen: Dict[tuple, Optional[str]] = {}
+    for player in (managed if managed is not None else await _managed_players(user)):
+        club_id, club_name = _club_id_of(player), _club_name_of(player)
+        if not club_id and not club_name:
+            continue
+        key = (club_id, club_name.casefold())
+        if key not in seen:
+            seen[key] = None
+            registered = await resolve_registered_club(clubs_collection, club_id, club_name)
+            doc = await channel._resolve_club(str(registered["club_id"])) if registered and registered.get("club_id") else None
+            if doc:
+                uid = str(doc.get("club_id") or doc.get("user_id") or doc.get("_id"))
+                seen[key] = uid
+                clubs.setdefault(uid, {
+                    "club_id": uid,
+                    "club_name": str(doc.get("club_name") or doc.get("full_name") or doc.get("name") or ""),
+                    "logo_url": str(doc.get("logo_url") or doc.get("logo") or doc.get("photo_url") or ""),
+                    "category": str(doc.get("club_category") or doc.get("club_level") or doc.get("category") or doc.get("level") or ""),
+                    "country": doc.get("country") or "", "state": doc.get("state") or doc.get("region") or "",
+                    "city": doc.get("city") or doc.get("town") or "",
+                    "jersey_color": str(doc.get("jersey_color") or ""),
+                    "home_ground": str(doc.get("home_ground") or doc.get("stadium_name") or ""),
+                    "players": [],
+                })
+        uid = seen.get(key)
+        if uid:
+            clubs[uid]["players"].append({
+                "player_id": _pid(player), "name": _name(player) or _pid(player),
+                "position": player.get("position") or player.get("preferred_position") or "",
+                "photo_url": _photo(player),
             })
-    await stats_requests_collection.update_one({"_id": req["_id"]}, {"$set": {"status": "Cancelled", "cancelled_at": _now(), "updated_at": _now()}})
-    if notifications_collection is not None:
-        await notifications_collection.insert_one({
-            "unique_id": pid, "player_id": pid, "user_type": "player", "type": "stats_request_status",
-            "title": "Stats Request Cancelled",
-            "message": f"Your content manager cancelled stats request {ref_id}. {refunded} token(s) were refunded to your wallet." if refunded else f"Your content manager cancelled stats request {ref_id}.",
-            "reference_id": ref_id, "request_status": "Cancelled", "token_refunded": refunded,
-            "event_key": f"stats_request_status:{ref_id}:cancelled", "read": False, "created_at": _now(),
-        })
-    return JSONResponse({"success": True, "refunded": refunded, "reference_id": ref_id})
+    return clubs
+
+
+async def _require_manager_club(user: dict, club_id: str) -> dict:
+    club = (await _manager_clubs(user)).get(str(club_id))
+    if not club:
+        raise HTTPException(status_code=403, detail="You can only request club statistics for the registered club of a player you manage")
+    return club
+
+
+@router.get("/content-manager/clubs")
+async def content_manager_clubs(request: Request):
+    user = await _auth(request)
+    clubs = sorted((await _manager_clubs(user)).values(), key=lambda c: c["club_name"].lower())
+    return JSONResponse({"success": True, "clubs": _ser(clubs), "count": len(clubs)})
+
+
+@router.get("/content-manager/clubs/{club_id}/stats-request-matches")
+async def content_manager_club_matches(club_id: str, request: Request):
+    """The club's upcoming registered matches, exactly as the club's own request form lists them."""
+    club = await _require_manager_club(await _auth(request), club_id)
+    return await _club_channel().club_stats_request_matches(club["club_id"])
+
+
+@router.get("/content-manager/clubs/{club_id}/tracking-quote")
+async def content_manager_club_quote(club_id: str, request: Request, tracking_type: str, player_ids: str = "",
+                                     player_count: int = 0, heatmap: bool = False, match_id: str = ""):
+    """The club price and wallet check, from the club channel's own quote."""
+    club = await _require_manager_club(await _auth(request), club_id)
+    return await _club_channel().club_tracking_quote(club["club_id"], tracking_type, player_ids, player_count, heatmap, match_id)
+
+
+@router.post("/content-manager/clubs/{club_id}/stats-request")
+async def content_manager_club_stats_request(club_id: str, request: Request):
+    """Request team (and player) statistics for a club, through the club channel."""
+    user = await _auth(request)
+    club = await _require_manager_club(user, club_id)
+    channel = _club_channel()
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="A JSON request body is required")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="A JSON request body is required")
+    try:
+        body = channel.StatsRequestBody(**payload)
+    except ValidationError as exc:
+        fields = ", ".join(sorted({".".join(str(p) for p in err.get("loc", ())) for err in exc.errors()}))
+        raise HTTPException(status_code=422, detail=f"Please check: {fields or 'the request details'}")
+    return await channel.submit_club_stats_request(club["club_id"], body, actor=_actor(user))
