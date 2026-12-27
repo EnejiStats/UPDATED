@@ -25,9 +25,24 @@ backend/
       stats/                         stats engine and the PNG report card
       matchcentre/                   Stats Tracking, Match Requests, Competitions, lineup/ (Matchday Lineup)
     club.css                         styles scoped to this dashboard
+  frontend-src/dashboards/admin/     source of the Admin Dashboard
+    index.tsx                        entry (mounts into #app)
+    AdminApp.tsx                     shell: header, menu, tab bar, lazy-loaded tabs, work-waiting badges
+    api.ts  types.ts  lib/format.ts  typed client for the real FastAPI admin routes, formatting helpers
+    state/useAdmin.ts                session context, useLoad (abortable live data), useAction, work queue
+    components/                      its own copies: EnejiLoader, Toast, ModalDrawer, ConfirmDialog, DataTable, SubTabs, Views, ui
+    tabs/                            Overview, Users, Finance, Operations, Match Centre, Messages, Settings
+      users/                         all users + account sheet, pending approvals, background checks, staff
+      finance/                       payments (intent + receipt in one card), subscriptions & trials, payouts, tokens
+      operations/                    stats requests (assign / bulk assign / token review), assignments, DCO tiers
+      matchcentre/                   schedule a match
+      messages/                      support inbox, broadcasts
+      settings/                      pricing editors, country multipliers, gateways, bank account, validation
+    styles/dashboard.css admin.css   styles scoped to this dashboard (.ad-core)
   static/dist/                       build output: dashboards/<role>/ per dashboard + .vite/manifest.json
   templates/player-dashboard.html    thin Jinja2 shell; asset tags come from the manifest
   templates/club-dashboard.html      thin Jinja2 shell for the Club Dashboard
+  templates/admin-dashboard.html     thin Jinja2 shell for the Admin Dashboard
   build-dashboards.mjs               builds one dashboard at a time, then merges the manifests
   app/vite_assets.py                 reads the manifest, serves /static/dist with long-lived caching
 ```
@@ -38,7 +53,7 @@ backend/
 | --- | --- |
 | `npm install` | install the build tools (once) |
 | `npm run build` | type-check, then build every dashboard into `static/dist/` |
-| `npm run build -- club` | build one dashboard only (`player` or `club`) |
+| `npm run build -- admin` | build one dashboard only (`player`, `club` or `admin`) |
 | `npm run dev` | rebuild on every change |
 | `python -m unittest discover -s tests` | backend rule tests |
 
@@ -51,3 +66,12 @@ After changing anything in `frontend-src/`, run `npm run build` and deploy the n
 - `/stats-tab` and `/match-centre` – kept for old links; they redirect to the matching tab.
 - `/club-dashboard` (also `/club-dashboard.html`) – the club dashboard; `?tab=stats|squad|match-centre|tokens|media|notifications|account` opens a tab directly, and `?tab=match-centre&view=stats-tracking|match-requests|matchday-lineup|competitions` opens a Match Centre view (`&match_id=` selects the fixture for the lineup).
 - `/club/matchday-lineup`, `/club-dashboard-stats`, `/club-dashboard-squad`, `/club-dashboard-operations` – kept for old links; they redirect to the matching tab.
+- `/admin-dashboard` (also `/admin-dashboard.html`) – the admin dashboard; `?tab=users|finance|operations|match-centre|messages|settings` opens a tab and `&view=` one of its views (for example `?tab=finance&view=payments`, `?tab=users&view=approvals`, `?tab=settings&view=bank`). The old console's `?page=…` links (`receipts`, `payment-intents`, `payouts`, `stats-requests`, `bg-checks`, `bank-accounts` …) still open the matching section.
+- `/payouts`, `/bank-accounts`, `/background-checks`, `/scout-assignments`, `/admin-dashboard2` and `/static/admin-dashboard/tabs/*.html` – kept for old links; they redirect to the matching admin section.
+
+## Adding the next dashboard
+
+1. Create `frontend-src/dashboards/<name>/` with its own `index.tsx`, API client, components and styles (copy nothing by import from another dashboard).
+2. Add one line to `DASHBOARDS` in `vite.config.ts`.
+3. Add `templates/<name>-dashboard.html` (copy a thin shell) and make its page route in `app/main.py` return `serve_dashboard_shell("<name>")`.
+4. `npm run build -- <name>` and deploy the new `static/dist/`.

@@ -21,6 +21,7 @@ import { defineConfig } from 'vite';
 const DASHBOARDS: Record<string, string> = {
   player: 'frontend-src/dashboards/player/index.tsx',
   club: 'frontend-src/dashboards/club/index.tsx',
+  admin: 'frontend-src/dashboards/admin/index.tsx',
 };
 
 /** Set by build-dashboards.mjs: build only this dashboard, into its own folder and manifest part. */

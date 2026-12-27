@@ -2718,90 +2718,36 @@ except Exception as e:
 # allow-list route wins (Starlette matches routes in registration order;
 # a Mount registered first swallows every /static/* request).
 # ============================================================
-# ENEJISTATS ADMIN DASHBOARD — PREACT UMD STATIC TAB FILES
+# ENEJISTATS ADMIN DASHBOARD — LEGACY TAB ADDRESSES
 # ============================================================
 #
-# The parent template:
-#     backend/templates/admin-dashboard.html
-#
-# loads these standalone tab documents from:
-#     /static/admin-dashboard/tabs/
-#
-# This section intentionally remains independent of the normal
-# HTML page routes above.
+# The admin dashboard is a Vite-built Preact app
+# (backend/frontend-src/dashboards/admin) served by /admin-dashboard.
+# Its sections are native tabs, so the standalone tab documents that used
+# to live under /static/admin-dashboard/tabs/ no longer exist. Old links
+# to them open the matching section instead of returning 404.
+# Registered before the /static mount so this route wins.
 # ============================================================
 
-from pathlib import Path as _AdminDashboardPath
-from fastapi.responses import FileResponse as _AdminDashboardFileResponse
+_ADMIN_LEGACY_TAB_PAGES = {
+    "admin-overview-dashboard": "overview", "admin-dashboard": "overview",
+    "admin-users": "users", "admin-sub-admins": "staff",
+    "admin-subscriptions": "subscriptions", "admin-trials": "trials",
+    "admin-receipts": "receipts", "admin-payments": "payments",
+    "admin-tokens": "tokens", "admin-payouts": "payouts",
+    "admin-dco-tiers": "dco-tiers", "admin-stats-requests": "stats-requests",
+    "admin-assignments": "assignments", "admin-match-centre": "match-centre",
+    "admin-background-checks": "background-checks", "admin-bank-accounts": "bank-accounts",
+    "admin-broadcasts": "broadcasts", "admin-support": "support", "admin-settings": "settings",
+}
 
 
-_ADMIN_DASHBOARD_TABS_DIR = (
-    _AdminDashboardPath(__file__).resolve().parents[1]
-    / "static"
-    / "admin-dashboard"
-    / "tabs"
-)
-
-
-_ADMIN_DASHBOARD_TAB_FILES = frozenset(
-    {
-        "admin-overview-dashboard.html",
-        "admin-users.html",
-        "admin-sub-admins.html",
-        "admin-subscriptions.html",
-        "admin-trials.html",
-        "admin-receipts.html",
-        "admin-tokens.html",
-        "admin-dco-tiers.html",
-        "admin-broadcasts.html",
-        "admin-support.html",
-        "admin-settings.html",
-        "admin-stats-requests.html",
-        "admin-payments.html",
-        "admin-payouts.html",
-        "admin-match-centre.html",
-        "admin-assignments.html",
-        "admin-background-checks.html",
-        "admin-bank-accounts.html",
-    }
-)
-
-
-@app.get(
-    "/static/admin-dashboard/tabs/{tab_name}.html",
-    include_in_schema=False,
-)
-async def serve_admin_dashboard_preact_tab(tab_name: str):
-    """
-    Serve one allow-listed external Preact UMD dashboard tab.
-
-    Only explicitly registered tab filenames are accessible.
-    """
-    filename = f"{tab_name}.html"
-
-    if filename not in _ADMIN_DASHBOARD_TAB_FILES:
-        raise HTTPException(
-            status_code=404,
-            detail="Dashboard tab not found",
-        )
-
-    tab_path = _ADMIN_DASHBOARD_TABS_DIR / filename
-
-    if not tab_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Dashboard tab file missing",
-        )
-
-    return _AdminDashboardFileResponse(
-        path=tab_path,
-        media_type="text/html; charset=utf-8",
-        headers={
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Pragma": "no-cache",
-            "Expires": "0",
-        },
-    )
+@app.get("/static/admin-dashboard/tabs/{tab_name}.html", include_in_schema=False)
+async def redirect_legacy_admin_tab(tab_name: str):
+    page = _ADMIN_LEGACY_TAB_PAGES.get(tab_name) or _ADMIN_LEGACY_TAB_PAGES.get(f"admin-{tab_name}")
+    if not page:
+        raise HTTPException(status_code=404, detail="Dashboard tab not found")
+    return RedirectResponse(url=f"/admin-dashboard?page={page}", status_code=307)
 
 
 # ============================================================
@@ -2852,11 +2798,6 @@ _TEMPLATE_FALLBACKS: Dict[str, str] = {
     "search.html":                    "browse.html",
     "stats_area.html":                "browse.html",
     "player-stats.html":              "browse.html",
-    "admin-dashboard2.html":          "admin-dashboard.html",
-    "payouts.html":                   "admin-dashboard.html",
-    "bank-accounts.html":             "admin-dashboard.html",
-    "background-checks.html":         "admin-dashboard.html",
-    "scout-assignments.html":         "admin-dashboard.html",
     "club-dashboard-squad.html":      "club-dashboard.html",
     "club-dashboard-stats.html":      "club-dashboard.html",
     "club-dashboard-operations.html": "club-dashboard.html",
@@ -3616,7 +3557,8 @@ async def payment_center_page():
 @app.get("/payouts", response_class=HTMLResponse)
 @app.get("/payouts.html", response_class=HTMLResponse)
 async def payouts_page():
-    return serve_html("payouts.html")
+    # Now a section of the admin dashboard.
+    return RedirectResponse(url="/admin-dashboard?page=payouts", status_code=307)
 
 
 @app.get("/stats-requests", response_class=HTMLResponse)
@@ -3628,19 +3570,22 @@ async def stats_requests_page():
 @app.get("/scout-assignments", response_class=HTMLResponse)
 @app.get("/scout-assignments.html", response_class=HTMLResponse)
 async def scout_assignments_page():
-    return serve_html("scout-assignments.html")
+    # Now a section of the admin dashboard.
+    return RedirectResponse(url="/admin-dashboard?page=assignments", status_code=307)
 
 
 @app.get("/background-checks", response_class=HTMLResponse)
 @app.get("/background-checks.html", response_class=HTMLResponse)
 async def background_checks_page():
-    return serve_html("background-checks.html")
+    # Now a section of the admin dashboard.
+    return RedirectResponse(url="/admin-dashboard?page=background", status_code=307)
 
 
 @app.get("/bank-accounts", response_class=HTMLResponse)
 @app.get("/bank-accounts.html", response_class=HTMLResponse)
 async def bank_accounts_page():
-    return serve_html("bank-accounts.html")
+    # Now a section of the admin dashboard.
+    return RedirectResponse(url="/admin-dashboard?page=bank", status_code=307)
 
 
 @app.get("/match-centre", include_in_schema=False)
@@ -3707,13 +3652,14 @@ async def club_dashboard_operations_page():
 @app.get("/admin-dashboard", response_class=HTMLResponse)
 @app.get("/admin-dashboard.html", response_class=HTMLResponse)
 async def admin_dashboard(request: Request):
-    return serve_html("admin-dashboard.html")
+    return serve_dashboard_shell("admin")
 
 
 @app.get("/admin-dashboard2", response_class=HTMLResponse)
 @app.get("/admin-dashboard2.html", response_class=HTMLResponse)
 async def admin_dashboard2(request: Request):
-    return serve_html("admin-dashboard2.html")
+    # The second admin console was merged into /admin-dashboard.
+    return RedirectResponse(url="/admin-dashboard", status_code=307)
 
 
 @app.get("/player-dashboard", response_class=HTMLResponse)

@@ -125,6 +125,7 @@ PATCH  /api/admin/settings
 from __future__ import annotations
 
 import asyncio
+from html import escape as html_escape
 import copy
 import json
 import os
@@ -459,6 +460,18 @@ async def _get_admin_from_request(request: Request) -> dict:
     return MongoSerializer.serialize_document(user)
 
 
+def _sort_time(value: Any) -> datetime:
+    """A timezone-aware datetime for sorting records whose created_at may be naive, text or missing."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            value = None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return datetime.min.replace(tzinfo=timezone.utc)
+
+
 def _serialize(doc: dict) -> dict:
     """Serialize a single MongoDB document (alias used by extended routes)."""
     return MongoSerializer.serialize_document(doc)
@@ -486,24 +499,101 @@ def _build_month_filter(month: Optional[str]) -> Optional[dict]:
         return None
 
 
+def _notification_identity(user_id: str, user_type: str) -> Dict[str, Any]:
+    """Identity fields a notification is stored under.
+
+    The role dashboards look their notifications up by different keys
+    (player: unique_id / player_id; club: unique_id / user_id / club_id;
+    scout and supervisor: user_id / unique_id), so every one of them is
+    written. Writing only user_id, as before, hid admin notifications from
+    players.
+    """
+    uid = str(user_id or "")
+    role = str(user_type or "").strip().lower()
+    try:
+        if normalize_role and role:
+            role = normalize_role(role)
+    except Exception:
+        pass
+    fields: Dict[str, Any] = {"user_id": uid, "unique_id": uid, "user_type": role}
+    id_field = ((ROLE_COLLECTION_MAP or {}).get(role) or (None, ""))[1]
+    if id_field:
+        fields[id_field] = uid
+    return fields
+
+
 async def _send_notification(user_id: str, user_type: str,
-                             title: str, message: str, notif_type: str) -> None:
-    """Fire-and-forget notification insert (swallows all errors)."""
+                             title: str, message: str, notif_type: str,
+                             extra: Optional[Dict[str, Any]] = None) -> None:
+    """Fire-and-forget dashboard notification (swallows all errors)."""
     try:
         col = notifications_collection
-        if col is None:
+        if col is None or not user_id:
             return
-        await col.insert_one({
-            "user_id":    user_id,
-            "user_type":  user_type,
+        doc = {
+            **_notification_identity(user_id, user_type),
             "title":      title,
             "message":    message,
             "type":       notif_type,
             "read":       False,
             "created_at": _now_utc(),
-        })
+        }
+        if extra:
+            doc.update(extra)
+        await col.insert_one(doc)
     except Exception:
         pass
+
+
+async def _notify_user(user_id: str, user_type: str, title: str, message: str,
+                       notif_type: str, *, email: str = "", name: str = "",
+                       extra: Optional[Dict[str, Any]] = None) -> None:
+    """Tell a user about an admin decision: dashboard notification plus email.
+
+    The email address is taken from the caller when known, otherwise from the
+    user's own record. Nothing here can fail the admin action that called it.
+    """
+    await _send_notification(user_id, user_type, title, message, notif_type, extra)
+    try:
+        if not email and user_id:
+            found = await _find_user(str(user_id))
+            if found:
+                email = found[0].get("email", "") or ""
+                name = name or _display_name(found[0])
+        if email:
+            greeting = f"<p style='color:#94a3b8;font-size:.88rem'>Hi <strong style='color:#f5b800'>{html_escape(name)}</strong>,</p>" if name else ""
+            inner = (
+                f"<h2 style='margin:0 0 8px;color:#fff'>{html_escape(title)}</h2>{greeting}"
+                f"<p style='color:#e2e8f0;font-size:.9rem;white-space:pre-wrap'>{html_escape(message)}</p>"
+            )
+            await _send_bg(email, f"EnejiStats — {title}", message, _html_email(f"EnejiStats — {title}", inner))
+    except Exception:
+        pass
+
+
+async def _attach_user_names(rows: List[dict], id_keys: tuple = ("user_id", "unique_id")) -> List[dict]:
+    """Add user_name / user_email to serialized rows that only carry an account ID."""
+    cache: Dict[str, tuple] = {}
+    for row in rows:
+        if row.get("user_name"):
+            continue
+        uid = next((str(row[k]) for k in id_keys if row.get(k)), "")
+        if not uid:
+            continue
+        if uid not in cache:
+            if len(cache) >= 100:
+                continue
+            try:
+                found = await _find_user(uid)
+            except Exception:
+                found = None
+            cache[uid] = (_display_name(found[0]), found[0].get("email", "") or "") if found else ("", "")
+        name, email = cache[uid]
+        if name:
+            row["user_name"] = name
+        if email and not row.get("user_email"):
+            row["user_email"] = row.get("email") or email
+    return rows
 
 
 async def _find_payment(tx_ref: str) -> Optional[dict]:
@@ -793,14 +883,20 @@ async def list_users(
     elif status == "pending":
         mongo_filt["approval_status"] = "pending"
 
+    # Each role keeps its accounts in its own collection. The true total comes from
+    # count_documents; only the newest (skip + limit) rows per role are read, which is
+    # all a merged newest-first page can ever need.
     all_docs = []
+    total = 0
+    fetch = skip + limit
     for role in target_roles:
         ci = _role_col_map().get(role)
         if not ci or ci[0] is None:
             continue
         col, id_field = ci
         try:
-            docs = await col.find(mongo_filt).limit(2000).to_list(length=2000)
+            total += await col.count_documents(mongo_filt)
+            docs = await col.find(mongo_filt).sort("created_at", -1).limit(fetch).to_list(length=fetch)
             for d in docs:
                 d["_role"]     = role
                 d["_id_field"] = id_field
@@ -808,8 +904,7 @@ async def list_users(
         except Exception:
             pass
 
-    total = len(all_docs)
-    all_docs.sort(key=lambda d: d.get("created_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    all_docs.sort(key=lambda d: _sort_time(d.get("created_at")), reverse=True)
     paged = all_docs[skip: skip + limit]
 
     out = []
@@ -818,6 +913,15 @@ async def list_users(
         id_fld  = doc.pop("_id_field", "")
         uid     = doc.get(id_fld) or doc.get("user_id") or str(doc.get("_id", ""))
         is_act  = doc.get("is_active", True)
+        # The balance lives in the role's token wallet, not on the profile.
+        tok_col = _token_col(role)
+        if tok_col is not None and id_fld:
+            try:
+                wallet = await tok_col.find_one({id_fld: doc.get(id_fld)})
+                if wallet is not None:
+                    doc["token_balance"] = wallet.get("balance", 0)
+            except Exception:
+                pass
         out.append({
             "uid":           uid,
             "user_id":       uid,
@@ -1089,6 +1193,15 @@ async def _approval_update(col, id_field: str, entity_id: str,
         upd["rejected_by"]   = admin_id
         upd["reject_reason"] = reason
     await col.update_one(filt, {"$set": upd})
+    role = "player" if id_field == "player_id" else "dco" if id_field == "dco_id" else "scout"
+    if approved:
+        await _notify_user(entity_id, role, "Application Approved",
+                           "Your EnejiStats application has been approved. You can now sign in and use your dashboard.",
+                           "application_approved", email=doc.get("email", "") or "", name=_display_name(doc))
+    else:
+        await _notify_user(entity_id, role, "Application Not Approved",
+                           f"Your EnejiStats application was not approved. Reason: {reason or 'not given'}.",
+                           "application_rejected", email=doc.get("email", "") or "", name=_display_name(doc))
     return True
 
 
@@ -1494,7 +1607,6 @@ async def _settle_payment_intent(doc: Dict[str, Any], admin_id: str, tx_ref: str
                               "subscription_start_date": now, "subscription_end_date": expires,
                               "updated_at": now}},
                 )
-            await _send_notification(user_id, role, "Subscription Activated", f"Your {plan} subscription has been activated.", "subscription_activated")
             settlement = {"subscription_plan": plan, "expires_at": expires}
         else:
             raise ValueError(f"Unsupported payment type '{payment_type}'")
@@ -1530,100 +1642,197 @@ async def _settle_payment_intent(doc: Dict[str, Any], admin_id: str, tx_ref: str
 # ── PAYMENT RECEIPTS ────────────────────────────────────────
 # ============================================================
 
-@router.get("/api/admin/payment-receipts")
-async def list_payment_receipts(
-    request: Request,
-    status: str = "",
-    page: int = 1,
-    limit: int = 50,
-):
-    await _require_admin(request)
-    filt = {}
-    if status and status != "all":
-        filt["status"] = status
-    total = await payment_intents_collection.count_documents(filt)
-    skip  = (page - 1) * limit
-    docs  = await payment_intents_collection.find(filt).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
-    return JSONResponse({"receipts": _ss(docs), "intents": _ss(docs), "total": total, "page": page})
-
-
-@router.get("/api/admin/payment-receipts/{tx_ref}")
-async def get_receipt(tx_ref: str, request: Request):
-    await _require_admin(request)
-    doc = await payment_intents_collection.find_one({"tx_ref": tx_ref})
-    if not doc:
-        raise HTTPException(status_code=404, detail="Receipt not found")
-    return JSONResponse(_s(doc))
-
-
-@router.post("/api/admin/payment-receipts/{tx_ref}/approve")
-async def approve_receipt(tx_ref: str, request: Request):
-    admin = await _require_admin(request)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    note     = (body.get("note") or body.get("reason") or "").strip()
-    admin_id = admin.get("admin_id") or str(admin.get("_id", ""))
-
-    doc = await payment_intents_collection.find_one({"tx_ref": tx_ref})
-    if not doc:
-        raise HTTPException(status_code=404, detail="Receipt not found")
-    if doc.get("status") not in ("pending_review", "pending", "receipt_uploaded"):
-        raise HTTPException(status_code=400, detail="Receipt is not pending review")
-
-    await _settle_payment_intent(doc, admin_id, tx_ref, note)
-
-    email = doc.get("email", "")
-    if email:
-        inner = (
-            "<h2 style='color:#22c55e'>Payment Approved!</h2>"
-            f"<p style='color:#94a3b8'>Your payment <strong style='color:#ffd700'>{tx_ref}</strong> has been verified. "
-            "Your subscription is now active.</p>"
-        )
-        await _send_bg(email, "EnejiStats — Payment Approved",
-                       f"Your payment {tx_ref} has been approved.", _html_email("EnejiStats — Payment Approved", inner))
-
-    _log(admin_id, "admin", "receipt_approved", f"Approved receipt: {tx_ref}")
-    return JSONResponse({"success": True, "message": "Receipt approved"})
-
-
-@router.post("/api/admin/payment-receipts/{tx_ref}/reject")
-async def reject_receipt(tx_ref: str, request: Request):
-    admin = await _require_admin(request)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    note     = (body.get("note") or body.get("reason") or "").strip()
-    admin_id = admin.get("admin_id") or str(admin.get("_id", ""))
-
-    doc = await payment_intents_collection.find_one({"tx_ref": tx_ref})
-    if not doc:
-        raise HTTPException(status_code=404, detail="Receipt not found")
-
-    await payment_intents_collection.update_one(
-        {"tx_ref": tx_ref},
-        {"$set": {"status": "rejected", "rejected_at": _now(), "rejected_by": admin_id, "admin_note": note, "updated_at": _now()}},
-    )
-    email = doc.get("email", "")
-    if email:
-        inner = (
-            "<h2 style='color:#ef4444'>Payment Not Verified</h2>"
-            f"<p style='color:#94a3b8'>Your payment <strong style='color:#ffd700'>{tx_ref}</strong> "
-            "could not be verified.</p>"
-            + (f"<p style='color:#94a3b8'><strong>Note:</strong> {note}</p>" if note else "")
-        )
-        await _send_bg(email, "EnejiStats — Payment Update",
-                       f"Your payment {tx_ref} was rejected.", _html_email("EnejiStats — Payment Update", inner))
-
-    _log(admin_id, "admin", "receipt_rejected", f"Rejected receipt: {tx_ref}")
-    return JSONResponse({"success": True, "message": "Receipt rejected"})
-
-
 # ============================================================
-# ── PAYMENT INTENTS ─────────────────────────────────────────
+# PAYMENTS — one record per payment (intent + receipt + decision)
 # ============================================================
+#
+# A bank-transfer payment moves through three steps on ONE document in
+# payment_intents: created ("pending") → receipt uploaded ("pending_review" /
+# "receipt_uploaded") → decided ("approved" / "rejected" /
+# "payment_not_received"). The former "payment intents" and "payment receipts"
+# admin routes read and wrote that same document through two separate code
+# paths with different rules; they now share the functions below.
+
+_PAYMENT_REVIEW = ("pending_review", "receipt_uploaded")
+_PAYMENT_AWAITING = ("pending", "awaiting_payment")
+_PAYMENT_SETTLED = ("approved", "active", "completed", "successful")
+_PAYMENT_DECLINED = ("rejected", "payment_not_received", "failed")
+
+
+def _payment_status(doc: Optional[dict]) -> str:
+    return str((doc or {}).get("status") or "").strip().lower()
+
+
+def _payment_has_receipt(doc: Optional[dict]) -> bool:
+    return bool(str((doc or {}).get("receipt_url") or "").strip())
+
+
+def payment_decision_error(doc: Optional[dict], action: str) -> Optional[str]:
+    """Why `action` is not allowed on this payment right now (None when it is).
+
+    approve          needs an uploaded receipt on a bank transfer still under review
+    confirm-payment  the same without the receipt requirement (money seen in the bank)
+    reject, mark-pnr only before a payment is settled — a settled payment has already
+                     credited tokens or activated a subscription
+    """
+    status = _payment_status(doc)
+    if action in ("approve", "confirm-payment"):
+        if status in _PAYMENT_SETTLED:
+            return None                      # idempotent: reported as already processed
+        if status == "processing":
+            return "This payment is already being processed"
+        if status in _PAYMENT_DECLINED:
+            return f"This payment was already closed as '{status}'. Ask the customer to start a new payment."
+        if action == "approve":
+            method = str((doc or {}).get("method") or "bank_transfer").lower()
+            if method == "bank_transfer" and not _payment_has_receipt(doc):
+                return "The customer has not uploaded a receipt yet, so this payment cannot be approved"
+        return None
+    if action in ("reject", "mark-pnr"):
+        if status in _PAYMENT_SETTLED or status == "processing":
+            return "This payment has already been approved and credited, so it can no longer be rejected"
+        return None
+    return f"Unknown action: {action}"
+
+
+def _payment_item(doc: dict) -> str:
+    kind = str(doc.get("payment_type") or doc.get("paymentType") or doc.get("type") or "").upper()
+    if "SUBSCRIPTION" in kind:
+        plan = str(doc.get("plan") or doc.get("selected_plan") or "").replace("_", " ")
+        return f"{plan} subscription".strip()
+    tokens = int(doc.get("tokens") or 0)
+    return f"{tokens} token{'s' if tokens != 1 else ''}" if tokens else "token purchase"
+
+
+def _payment_amount(doc: dict) -> str:
+    try:
+        return f"₦{float(doc.get('amount') or 0):,.0f}"
+    except (TypeError, ValueError):
+        return "your payment"
+
+
+def payment_decision_message(doc: dict, action: str, reason: str = "", settlement: Optional[dict] = None) -> tuple:
+    """(title, message, notification type) sent to the customer for a decision."""
+    ref = doc.get("tx_ref") or doc.get("reference") or ""
+    amount = _payment_amount(doc)
+    settlement = settlement or {}
+    if action in ("approve", "confirm-payment"):
+        if settlement.get("tokens_credited"):
+            outcome = f"{int(settlement['tokens_credited'])} tokens have been added to your wallet."
+        elif settlement.get("subscription_plan"):
+            until = settlement.get("expires_at")
+            until_text = f" until {until.strftime('%d %b %Y')}" if hasattr(until, "strftime") else ""
+            outcome = f"Your {str(settlement['subscription_plan']).replace('_', ' ')} subscription is now active{until_text}."
+        else:
+            outcome = f"Your {_payment_item(doc)} is now active."
+        return ("Payment Approved", f"Your payment {ref} of {amount} has been confirmed. {outcome}", "payment_approved")
+    if action == "reject":
+        why = f" Reason: {reason}." if reason else ""
+        return ("Payment Rejected",
+                f"Your payment {ref} of {amount} for {_payment_item(doc)} could not be verified.{why} "
+                "Nothing was credited. You can start a new payment from your dashboard or contact support.",
+                "payment_rejected")
+    why = f" Note from our team: {reason}." if reason else ""
+    return ("Payment Not Received",
+            f"We have not received your transfer for payment {ref} of {amount}.{why} "
+            "Please check with your bank, then start a new payment or contact support.",
+            "payment_not_received")
+
+
+async def _decide_payment(tx_ref: str, action: str, reason: str, request: Request) -> JSONResponse:
+    """Approve, reject or mark a payment as not received, then tell the customer."""
+    admin = await _require_admin(request)
+    admin_id = admin.get("admin_id") or str(admin.get("_id", ""))
+    reason = (reason or "").strip()
+    if action not in ("approve", "reject", "mark-pnr", "confirm-payment"):
+        raise HTTPException(status_code=400, detail=f"Unknown action: {action}")
+    doc = await _find_payment(tx_ref)
+    if not doc:
+        raise HTTPException(status_code=404, detail=f"Payment '{tx_ref}' not found")
+    if action == "reject" and not reason:
+        raise HTTPException(status_code=422, detail="Give the customer a reason for rejecting this payment")
+    problem = payment_decision_error(doc, action)
+    if problem:
+        raise HTTPException(status_code=409, detail=problem)
+
+    settlement: Dict[str, Any] = {}
+    if action in ("approve", "confirm-payment"):
+        new_status = "approved"
+        settlement = await _settle_payment_intent(doc, admin_id, tx_ref, reason)
+        if settlement.get("already_processed"):
+            return JSONResponse({"success": True, "tx_ref": tx_ref, "status": settlement.get("status") or "approved",
+                                 "action": action, "already_processed": True, "message": "Payment was already approved"})
+    else:
+        new_status = "rejected" if action == "reject" else "payment_not_received"
+        now = _now_utc()
+        fields: Dict[str, Any] = {"status": new_status, "updated_at": now, "admin_id": admin_id,
+                                  "decided_at": now, "rejected_by": admin_id,
+                                  "rejection_reason": reason, "admin_note": reason}
+        if action == "reject":
+            fields["rejected_at"] = now
+        # Conditional on the status read above, so a simultaneous approval cannot be overwritten.
+        claimed = False
+        if payment_intents_collection is not None and doc.get("_id") is not None:
+            result = await payment_intents_collection.update_one(
+                {"_id": doc["_id"], "status": doc.get("status")}, {"$set": fields})
+            claimed = bool(getattr(result, "modified_count", 0))
+            if not claimed and not getattr(result, "matched_count", 0):
+                latest = await payment_intents_collection.find_one({"_id": doc["_id"]})
+                if latest is not None:
+                    raise HTTPException(status_code=409, detail="This payment was changed by someone else; refresh and try again")
+        if not claimed and not await _update_payment(tx_ref, {"$set": fields}):
+            raise HTTPException(status_code=404, detail=f"Payment '{tx_ref}' not found")
+        if transactions_collection is not None:
+            try:
+                await transactions_collection.update_many(
+                    {"$or": [{"tx_ref": tx_ref}, {"reference": tx_ref}], "status": {"$nin": list(_PAYMENT_SETTLED)}},
+                    {"$set": {"status": new_status, "updated_at": now, "rejection_reason": reason}})
+            except Exception:
+                pass
+
+    user_id = str(doc.get("user_id") or doc.get("unique_id") or doc.get("club_id") or doc.get("player_id") or doc.get("scout_id") or "")
+    user_type = str(doc.get("role") or doc.get("user_type") or "")
+    notified = False
+    if user_id:
+        title, message, notif_type = payment_decision_message(doc, action, reason, settlement)
+        await _notify_user(user_id, user_type, title, message, notif_type, email=doc.get("email", "") or "",
+                           extra={"tx_ref": tx_ref, "reference_id": tx_ref})
+        notified = True
+    _log(admin_id, "admin", f"payment_{action.replace('-', '_')}", f"Payment {tx_ref} → {new_status}" + (f" — {reason}" if reason else ""))
+    return JSONResponse({
+        "success": True, "tx_ref": tx_ref, "status": new_status, "action": action,
+        "notified": notified, "settlement": _s(settlement) if settlement else {},
+        "message": {"approved": "Payment approved", "rejected": "Payment rejected"}.get(new_status, "Payment marked as not received"),
+    })
+
+
+async def _payment_summary(base_query: Dict[str, Any]) -> Dict[str, Any]:
+    """Counts and amounts per step, for the tiles above the payment cards."""
+    out = {"review": 0, "awaiting": 0, "approved": 0, "declined": 0, "total": 0,
+           "review_amount": 0, "approved_amount": 0}
+    try:
+        rows = await payment_intents_collection.aggregate([
+            {"$match": base_query},
+            {"$group": {"_id": "$status", "count": {"$sum": 1}, "amount": {"$sum": {"$ifNull": ["$amount", 0]}}}},
+        ]).to_list(100)
+    except Exception:
+        return out
+    for row in rows:
+        status = str(row.get("_id") or "").lower()
+        count, amount = int(row.get("count") or 0), row.get("amount") or 0
+        out["total"] += count
+        if status in _PAYMENT_REVIEW:
+            out["review"] += count
+            out["review_amount"] += amount
+        elif status in _PAYMENT_AWAITING:
+            out["awaiting"] += count
+        elif status in _PAYMENT_SETTLED:
+            out["approved"] += count
+            out["approved_amount"] += amount
+        elif status in _PAYMENT_DECLINED:
+            out["declined"] += count
+    return out
+
 
 @router.get("/api/admin/payment-intents")
 async def admin_list_payment_intents(
@@ -1632,147 +1841,101 @@ async def admin_list_payment_intents(
     limit:  int           = 200,
     page:   int           = 1,
     month:  Optional[str] = None,
+    search: Optional[str] = None,
 ):
     """
-    List payment intents (awaiting or processed).
+    Payment register: every payment with its receipt and decision.
 
-    Response: { total, intents: [...], payments: [...] }
+    status  one status or a comma-separated list (e.g. "pending_review,receipt_uploaded")
+    month   YYYY-MM
+    search  reference or account ID
+    Response: { total, intents, payments, receipts, summary }
     """
     await _require_admin(request)
     col = _require_collection(payment_intents_collection, "payment_intents_collection")
-
-    query: Dict[str, Any] = {}
-    if status:
-        query["status"] = status
+    page, limit = max(1, page), max(1, min(limit, 500))
+    base: Dict[str, Any] = {}
     month_filter = _build_month_filter(month)
     if month_filter:
-        query["created_at"] = month_filter
-
+        base["created_at"] = month_filter
+    term = (search or "").strip()
+    if term:
+        rx = {"$regex": re.escape(term), "$options": "i"}
+        base["$or"] = [{"tx_ref": rx}, {"reference": rx}, {"intent_id": rx}, {"user_id": rx}, {"unique_id": rx}]
+    query = dict(base)
+    statuses = [part.strip() for part in str(status or "").split(",") if part.strip() and part.strip() != "all"]
+    if len(statuses) == 1:
+        query["status"] = statuses[0]
+    elif statuses:
+        query["status"] = {"$in": statuses}
     total = await col.count_documents(query)
-    skip  = (page - 1) * limit
-    docs  = await col.find(query).sort("created_at", -1).skip(skip).limit(limit).to_list(length=limit)
-    intents = [_serialize(d) for d in docs]
-    return JSONResponse({"total": total, "intents": intents, "payments": intents})
+    docs = await col.find(query).sort("created_at", -1).skip((page - 1) * limit).limit(limit).to_list(length=limit)
+    intents = await _attach_user_names([_serialize(d) for d in docs])
+    for item in intents:
+        item["has_receipt"] = _payment_has_receipt(item)
+        item["can_decide"] = (_payment_status(item) in _PAYMENT_REVIEW and item["has_receipt"])
+    return JSONResponse({"total": total, "page": page, "intents": intents, "payments": intents,
+                         "receipts": intents, "summary": await _payment_summary(base)})
 
 
-def _payment_intent_action_route(action: str):
-    """
-    Factory that returns a POST handler for a payment intent action.
-    action: approve | reject | mark-pnr | confirm-payment
-    """
-    async def _handler(tx_ref: str, body: PaymentActionBody, request: Request):
-        admin = await _require_admin(request)
-        admin_id = admin.get("admin_id") or str(admin.get("_id", ""))
+@router.get("/api/admin/payment-receipts")
+async def list_payment_receipts(request: Request, status: str = "", page: int = 1, limit: int = 50):
+    """Same register as /api/admin/payment-intents (kept for existing links)."""
+    return await admin_list_payment_intents(request, status=status, limit=limit, page=page)
 
-        doc = await _find_payment(tx_ref)
-        if not doc:
-            raise HTTPException(status_code=404, detail=f"Payment '{tx_ref}' not found")
 
-        if action == "approve":
-            new_status  = "approved"
-            notif_title = "Payment Approved"
-            notif_msg   = "Your payment has been approved. Your subscription or tokens have been activated."
-        elif action == "reject":
-            new_status  = "rejected"
-            notif_title = "Payment Rejected"
-            notif_msg   = f"Your payment has been rejected. Reason: {body.reason or 'N/A'}"
-        elif action == "mark-pnr":
-            new_status  = "payment_not_received"
-            notif_title = "Payment Not Received"
-            notif_msg   = "We could not confirm your payment. Please retry or contact support."
-        elif action == "confirm-payment":
-            new_status  = "approved"
-            notif_title = "Payment Confirmed"
-            notif_msg   = "Your payment has been confirmed and your account has been activated."
-        else:
-            raise HTTPException(status_code=400, detail=f"Unknown action: {action}")
+@router.get("/api/admin/payment-receipts/{tx_ref}")
+async def get_receipt(tx_ref: str, request: Request):
+    await _require_admin(request)
+    doc = await _find_payment(tx_ref)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Receipt not found")
+    return JSONResponse((await _attach_user_names([_s(doc)]))[0])
 
-        update: Dict[str, Any] = {
-            "$set": {
-                "status":     new_status,
-                "updated_at": _now_utc(),
-                "admin_id":   admin_id,
-            }
-        }
-        if body.reason:
-            update["$set"]["rejection_reason"] = body.reason
-        if action in ("approve", "confirm-payment"):
-            update["$set"]["approved_at"] = _now_utc()
-        if action == "reject":
-            update["$set"]["rejected_at"] = _now_utc()
 
-        if action in ("approve", "confirm-payment"):
-            await _settle_payment_intent(doc, admin_id, tx_ref, body.reason or "")
-        else:
-            updated = await _update_payment(tx_ref, update)
-            if not updated:
-                raise HTTPException(status_code=404, detail=f"Payment '{tx_ref}' not found")
+async def _reason_from(request: Request) -> str:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return ""
+    return str(body.get("reason") or body.get("note") or "").strip()
 
-        user_id   = doc.get("user_id") or doc.get("club_id") or doc.get("player_id") or doc.get("scout_id") or ""
-        user_type = doc.get("user_type") or doc.get("role") or ""
-        if action not in ("approve", "confirm-payment") and user_id and user_type:
-            await _send_notification(
-                user_id, user_type, notif_title, notif_msg,
-                f"payment_{action.replace('-', '_')}",
-            )
 
-        return JSONResponse({
-            "success": True,
-            "tx_ref":  tx_ref,
-            "status":  new_status,
-            "action":  action,
-        })
+@router.post("/api/admin/payment-receipts/{tx_ref}/approve")
+async def approve_receipt(tx_ref: str, request: Request):
+    return await _decide_payment(tx_ref, "approve", await _reason_from(request), request)
 
-    _handler.__name__ = f"payment_intent_{action.replace('-', '_')}"
-    return _handler
+
+@router.post("/api/admin/payment-receipts/{tx_ref}/reject")
+async def reject_receipt(tx_ref: str, request: Request):
+    return await _decide_payment(tx_ref, "reject", await _reason_from(request), request)
 
 
 @router.post("/api/admin/payment-intents/{tx_ref}/approve")
+@router.post("/api/admin/payments/{tx_ref}/approve")
 async def payment_intent_approve(tx_ref: str, body: PaymentActionBody, request: Request):
-    return await _payment_intent_action_route("approve")(tx_ref, body, request)
+    return await _decide_payment(tx_ref, "approve", body.reason or "", request)
 
 
 @router.post("/api/admin/payment-intents/{tx_ref}/reject")
+@router.post("/api/admin/payments/{tx_ref}/reject")
 async def payment_intent_reject(tx_ref: str, body: PaymentActionBody, request: Request):
-    return await _payment_intent_action_route("reject")(tx_ref, body, request)
+    return await _decide_payment(tx_ref, "reject", body.reason or "", request)
 
 
 @router.post("/api/admin/payment-intents/{tx_ref}/mark-pnr")
+@router.post("/api/admin/payments/{tx_ref}/mark-pnr")
 async def payment_intent_mark_pnr(tx_ref: str, body: PaymentActionBody, request: Request):
-    return await _payment_intent_action_route("mark-pnr")(tx_ref, body, request)
+    return await _decide_payment(tx_ref, "mark-pnr", body.reason or "", request)
 
 
 @router.post("/api/admin/payment-intents/{tx_ref}/confirm-payment")
-async def payment_intent_confirm_payment(tx_ref: str, body: PaymentActionBody, request: Request):
-    return await _payment_intent_action_route("confirm-payment")(tx_ref, body, request)
-
-
-# ── /api/admin/payments/{tx_ref}/… aliases ──────────────────
-# The frontend falls back to these if the /payment-intents/ route fails.
-
-@router.post("/api/admin/payments/{tx_ref}/approve")
-async def payment_approve_alias(tx_ref: str, body: PaymentActionBody, request: Request):
-    return await _payment_intent_action_route("approve")(tx_ref, body, request)
-
-
-@router.post("/api/admin/payments/{tx_ref}/reject")
-async def payment_reject_alias(tx_ref: str, body: PaymentActionBody, request: Request):
-    return await _payment_intent_action_route("reject")(tx_ref, body, request)
-
-
-@router.post("/api/admin/payments/{tx_ref}/mark-pnr")
-async def payment_mark_pnr_alias(tx_ref: str, body: PaymentActionBody, request: Request):
-    return await _payment_intent_action_route("mark-pnr")(tx_ref, body, request)
-
-
 @router.post("/api/admin/payments/{tx_ref}/confirm-payment")
-async def payment_confirm_payment_alias(tx_ref: str, body: PaymentActionBody, request: Request):
-    return await _payment_intent_action_route("confirm-payment")(tx_ref, body, request)
+async def payment_intent_confirm_payment(tx_ref: str, body: PaymentActionBody, request: Request):
+    return await _decide_payment(tx_ref, "confirm-payment", body.reason or "", request)
 
-
-# ============================================================
-# ── SUBSCRIPTIONS ────────────────────────────────────────────
-# ============================================================
 
 @router.get("/api/admin/subscriptions")
 async def list_subscriptions(
@@ -1787,12 +1950,13 @@ async def list_subscriptions(
     if status:
         filt["status"] = status
     if user_type:
-        filt["user_type"] = user_type
+        filt["$or"] = [{"user_type": user_type}, {"role": user_type}]
+    page, limit = max(1, page), max(1, min(limit, 200))
     total = await subscriptions_collection.count_documents(filt)
     skip  = (page - 1) * limit
     docs  = await subscriptions_collection.find(filt).sort("started_at", -1).skip(skip).limit(limit).to_list(limit)
     return JSONResponse({
-        "subscriptions": _ss(docs),
+        "subscriptions": await _attach_user_names(_ss(docs)),
         "total":         total,
         "page":          page,
         "total_pages":   max(1, (total + limit - 1) // limit),
@@ -1834,6 +1998,9 @@ async def grant_subscription(request: Request):
             "user_id": uid, "user_type": role, "action": "grant",
             "plan": plan, "days": days, "note": note, "admin_id": admin_id, "created_at": _now(),
         })
+    await _notify_user(uid, role, "Subscription Granted",
+                       f"You have been given a {plan.replace('_', ' ')} subscription for {days} days. It is active until {expires_at.strftime('%d %b %Y')}.",
+                       "subscription_granted")
     _log(admin_id, "admin", "sub_granted", f"Granted {plan} ({days}d) to {uid}")
     return JSONResponse({"success": True, "message": "Subscription granted", "expires_at": _sv(expires_at)})
 
@@ -1921,6 +2088,9 @@ async def extend_subscription(uid: str, request: Request):
             "admin_id": admin_id,
             "created_at": _now(),
         })
+    await _notify_user(uid, sub.get("user_type") or sub.get("role") or "", "Subscription Extended",
+                       f"Your subscription has been extended by {days} days. It now ends on {new_expiry.strftime('%d %b %Y')}.",
+                       "subscription_extended")
     _log(admin_id, "admin", "sub_extended", f"Extended sub for {uid} by {days}d")
     return JSONResponse({"success": True, "message": f"Extended by {days} days", "expires_at": _sv(new_expiry)})
 
@@ -1947,23 +2117,18 @@ async def cancel_subscription(uid: str, request: Request):
             "admin_id": admin_id,
             "created_at": _now(),
         })
+    await _notify_user(uid, sub.get("user_type") or sub.get("role") or "", "Subscription Cancelled",
+                       "Your subscription has been cancelled by an administrator. Contact support if you think this is a mistake.",
+                       "subscription_cancelled")
     _log(admin_id, "admin", "sub_cancelled", f"Cancelled sub for {uid}")
     return JSONResponse({"success": True, "message": "Subscription cancelled"})
 
 
 @router.get("/api/admin/subscriptions/receipts")
 async def subscriptions_receipts(request: Request, status: str = "", limit: int = 15):
-    await _require_admin(request)
-    filt = {}
-    if status:
-        filt["status"] = status
-    docs = await payment_intents_collection.find(filt).sort("created_at", -1).limit(limit).to_list(limit)
-    return JSONResponse({"intents": _ss(docs), "receipts": _ss(docs)})
+    """Same register as /api/admin/payment-intents (kept for existing links)."""
+    return await admin_list_payment_intents(request, status=status, limit=limit, page=1)
 
-
-# ============================================================
-# ── TOKENS ──────────────────────────────────────────────────
-# ============================================================
 
 @router.get("/api/admin/tokens/overview")
 async def tokens_overview(request: Request):
@@ -2239,6 +2404,8 @@ async def messages_send(request: Request):
     admin_id = admin.get("admin_id") or str(admin.get("_id", ""))
     if not title or not message:
         raise HTTPException(status_code=400, detail="title and message are required")
+    if target != "all" and target not in _BROADCAST_GROUPS:
+        raise HTTPException(status_code=422, detail=f"Unknown recipient group: {target}")
 
     doc = {
         "subject":        title,
@@ -2252,36 +2419,57 @@ async def messages_send(request: Request):
         "created_at":     _now(),
     }
     res = await broadcasts_collection.insert_one(doc)
-    asyncio.ensure_future(_broadcast_emails(title, message, target, admin_id))
+    asyncio.ensure_future(_broadcast_emails(title, message, target, admin_id, res.inserted_id))
     _log(admin_id, "admin", "broadcast_sent", f"Broadcast '{title}' → {target}")
     return JSONResponse({"success": True, "id": str(res.inserted_id), "message": "Broadcast sent"}, status_code=201)
 
 
-async def _broadcast_emails(title: str, content: str, target: str, admin_id: str) -> None:
+_BROADCAST_GROUPS = {
+    "players": "player", "clubs": "club", "scouts": "scout",
+    "agents": "agent", "dcos": "dco", "supervisors": "supervisor",
+}
+
+
+async def _broadcast_emails(title: str, content: str, target: str, admin_id: str,
+                            broadcast_id: Any = None) -> None:
+    """Deliver a broadcast: a dashboard notification for every recipient, then the emails."""
     try:
         inner = (
-            f"<h2 style='color:#fff'>{title}</h2>"
-            f"<p style='color:#e2e8f0;white-space:pre-wrap'>{content}</p>"
+            f"<h2 style='color:#fff'>{html_escape(title)}</h2>"
+            f"<p style='color:#e2e8f0;white-space:pre-wrap'>{html_escape(content)}</p>"
         )
         html_body = _html_email(title, inner)
-        role_map = {
-            "players":     players_collection,
-            "clubs":       clubs_collection,
-            "scouts":      scouts_collection,
-            "agents":      agents_collection,
-            "dcos":        dco_collection,
-            "supervisors": supervisors_collection,
-        }
-        cols = list(role_map.values()) if target == "all" else [role_map.get(target)]
+        groups = _BROADCAST_GROUPS if target == "all" else {target: _BROADCAST_GROUPS.get(target)}
         emails: List[str] = []
-        for col in cols:
-            if col is None:
+        recipients = 0
+        now = _now()
+        for _, role in groups.items():
+            ci = _role_col_map().get(role) if role else None
+            if not ci or ci[0] is None:
                 continue
-            docs = await col.find({}, {"email": 1}).to_list(10000)
+            col, id_field = ci
+            docs = await col.find({"is_active": {"$ne": False}}, {"email": 1, id_field: 1, "user_id": 1}).to_list(20000)
+            batch = []
             for d in docs:
+                uid = d.get(id_field) or d.get("user_id")
+                if uid:
+                    batch.append({**_notification_identity(str(uid), role), "title": title, "message": content,
+                                  "type": "admin_broadcast", "sent_by": admin_id, "read": False, "created_at": now})
                 em = d.get("email", "")
                 if em and em not in emails:
                     emails.append(em)
+            recipients += len(batch)
+            if notifications_collection is not None:
+                for start in range(0, len(batch), 500):
+                    try:
+                        await notifications_collection.insert_many(batch[start:start + 500], ordered=False)
+                    except Exception:
+                        pass
+        if broadcast_id is not None:
+            try:
+                await broadcasts_collection.update_one({"_id": broadcast_id}, {"$set": {"recipient_count": recipients, "email_count": len(emails)}})
+            except Exception:
+                pass
         for em in emails:
             if send_email:
                 try:
@@ -2292,10 +2480,6 @@ async def _broadcast_emails(title: str, content: str, target: str, admin_id: str
         if logger:
             logger.error("[broadcast_emails] %s", exc)
 
-
-# ============================================================
-# ── SUPPORT TICKETS ─────────────────────────────────────────
-# ============================================================
 
 @router.get("/api/admin/support/tickets")
 async def support_tickets_list(
@@ -2391,6 +2575,11 @@ async def support_ticket_reply(ticket_id: str, request: Request):
             f"<p style='color:#e2e8f0;white-space:pre-wrap'>{message}</p>"
         )
         await _send_bg(email, subj, message, _html_email(subj, inner))
+    owner_id = str(doc.get("user_id") or doc.get("unique_id") or "")
+    if owner_id:
+        await _send_notification(owner_id, doc.get("user_role") or doc.get("role") or doc.get("user_type") or "",
+                                 "Support Reply", f"Support replied to your ticket \"{doc.get('subject') or ticket_id}\": {message[:240]}",
+                                 "support_reply", {"ticket_id": ticket_id, "reference_id": ticket_id})
     _log(admin_id, "admin", "ticket_reply", f"Reply to ticket {ticket_id}")
     return JSONResponse({"success": True, "message": "Reply sent", "msg": _s(msg_doc)})
 
@@ -4092,6 +4281,11 @@ async def get_settings(request: Request):
     opay_cfg["secret_key_configured"] = bool(opay_cfg.get("secret_key") or os.getenv("OPAY_SECRET_KEY"))
     opay_cfg["secret_key"] = ""
     merged["opay"] = opay_cfg
+    # Secret keys never leave the server: the dashboard only learns whether one is saved.
+    fw_cfg = dict(merged.get("flutterwave") or {})
+    fw_cfg["secret_key_configured"] = bool(fw_cfg.get("secret_key") or os.getenv("FLUTTERWAVE_SECRET_KEY"))
+    fw_cfg["secret_key"] = ""
+    merged["flutterwave"] = fw_cfg
     return JSONResponse(merged)
 
 
@@ -4129,9 +4323,19 @@ async def save_settings(request: Request):
         if not str(opay_update.get("secret_key") or "").strip():
             opay_update["secret_key"] = existing_opay.get("secret_key") or os.getenv("OPAY_SECRET_KEY", "")
         upd["opay"] = opay_update
+    if "flutterwave" in upd and isinstance(upd["flutterwave"], dict):
+        existing_settings = await platform_settings_collection.find_one({"key": "platform"}) if platform_settings_collection is not None else None
+        fw_update = {k: v for k, v in dict(upd["flutterwave"]).items() if k != "secret_key_configured"}
+        for key in ("public_key", "secret_key", "webhook_hash"):
+            if key in fw_update and not isinstance(fw_update[key], str):
+                raise HTTPException(status_code=422, detail=f"flutterwave.{key} must be a string")
+        if not str(fw_update.get("secret_key") or "").strip():      # blank = keep the saved key
+            fw_update["secret_key"] = ((existing_settings or {}).get("flutterwave") or {}).get("secret_key", "")
+        upd["flutterwave"] = fw_update
+    if "opay" in upd and isinstance(upd["opay"], dict):
+        upd["opay"] = {k: v for k, v in upd["opay"].items() if k != "secret_key_configured"}
     fee = upd.get("platform_fee_percent")
     if fee is not None:
-        import math
         if isinstance(fee, bool) or not isinstance(fee, (int, float)) or not math.isfinite(float(fee)) or not 0 <= float(fee) <= 100:
             raise HTTPException(status_code=422, detail="platform_fee_percent must be a finite number from 0 to 100")
     for field in ("token_packages", "subscription_pricing", "token_costs", "registration_costs", "dco_rates", "supervisor_rates", "country_multipliers", "flutterwave", "opay", "bank_transfer"):

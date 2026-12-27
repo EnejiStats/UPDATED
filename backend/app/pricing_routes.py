@@ -423,9 +423,18 @@ def _validate_token_costs(costs: Any) -> None:
     for key in ("player_stats", "club_stats"):
         if not set(CANONICAL_LEVELS).issubset(set(costs[key])):
             raise HTTPException(status_code=422, detail=f"token_costs.{key} must define every canonical level")
-    for action in ("club_match", "heatmap_addon", "match_request"):
+    # The flat match_request price was replaced by the per-level
+    # token_costs.match_request.send/accept table (see admin_dashboard_routes.
+    # _prepare_token_costs), so it is no longer required here. Requiring it made
+    # every token-cost save fail, because the same request strips it.
+    for action in ("club_match", "heatmap_addon"):
         if action not in costs["flat"]:
             raise HTTPException(status_code=422, detail=f"token_costs.flat.{action} is required")
+    match_request = costs.get("match_request")
+    if match_request is not None:
+        if not isinstance(match_request, dict) or set(match_request) - {"send", "accept"}:
+            raise HTTPException(status_code=422, detail="token_costs.match_request must contain only send and accept")
+        _validate_nonnegative_numbers(match_request, "token_costs.match_request")
     role_costs = costs.get("role_costs", {})
     if not isinstance(role_costs, dict):
         raise HTTPException(status_code=422, detail="token_costs.role_costs must be an object")
@@ -782,7 +791,9 @@ async def update_region_multiplier(region_name: str, request: Request):
         raise HTTPException(status_code=400, detail="Invalid JSON body")
 
     # URL-encode spaces: region names may contain spaces
-    region_name_decoded = region_name.replace("-", " ")
+    # Region names may themselves contain a hyphen ("Asia-Pacific"), so the
+    # exact name is tried before the hyphen-for-space form used in older links.
+    region_name_decoded = region_name if region_name in REGION_GROUPS else region_name.replace("-", " ")
     if region_name_decoded not in REGION_GROUPS:
         raise HTTPException(status_code=404, detail=f"Region '{region_name_decoded}' not found")
 

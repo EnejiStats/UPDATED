@@ -131,3 +131,67 @@ same addresses. Build with `npm run build` in `backend/` (each dashboard is buil
 ## Needs your settings
 - Club photo and badge uploads use the same Cloudinary storage as before; without those keys the
   server answers "File storage service not configured".
+
+# Admin Dashboard rebuild
+
+The Admin Dashboard was rebuilt as a self-contained Preact + TypeScript app
+(`backend/frontend-src/dashboards/admin/`, see `backend/frontend-src/README.md`), in the same
+pattern as the Player and Club dashboards. Same FastAPI backend, same database, same address
+(`/admin-dashboard`). The first load is one 15 KB (gzipped) script; each tab loads when opened.
+
+## What was merged
+- 19 menu entries became 7 tabs: Overview, Users, Finance, Operations, Match Centre, Messages, Settings.
+- **Payment intents + Payment receipts → Finance › Payments.** One card per payment shows the request,
+  a three-step tracker, the uploaded receipt and the decision. Approve / Reject / Not received appear
+  only once a receipt is on the card.
+- Subscriptions + Trials → one list with a Trials filter and the trial-reminder button.
+- Bank details page + the bank fields in Settings → Settings › Bank account (the one account customers
+  are shown at checkout).
+- The manual "create assignment" form duplicated Stats requests › Assign and was removed.
+- Match Centre is a native tab (it was a 225 KB document embedded in an iframe).
+- Settings: the seven JSON text boxes are now price tables with inline validation and one save bar.
+
+## Removed (no longer used)
+- `backend/static/admin-dashboard/` – 40 legacy tab documents (6 MB), an empty `agent.html` and a stray
+  `operations.html now`. Old links to them redirect to the matching section.
+- The 400 KB inline script/style in `templates/admin-dashboard.html` – replaced by a thin shell.
+
+## Server (backend/app)
+- admin_dashboard_routes.py
+  - **Notifications reached the wrong key.** Admin notifications were stored with `user_id` only; the
+    player dashboard reads `unique_id` / `player_id`, so players never saw payment, payout or
+    background-check decisions. They are now stored under every key the role dashboards read.
+  - **Payments use one decision path** (`_decide_payment`) for the intent and receipt routes:
+    - approving a bank transfer needs an uploaded receipt (409 otherwise);
+    - a payment that was already approved can no longer be rejected (it used to flip to "rejected"
+      while the tokens stayed credited);
+    - rejecting needs a reason; a simultaneous second decision is refused;
+    - every decision sends a dashboard notification and an email (approvals of token purchases sent
+      nothing before, and the approval email always said "subscription").
+  - Payment list: accepts several statuses and a search term, returns the customer's name and email on
+    each payment and a `summary` (counts per step) for the tiles.
+  - Settings: saving registration costs without a platform fee crashed (`import math` inside the
+    function); the Flutterwave secret key is no longer sent to the browser (blank = keep the saved key).
+  - Users list: the total was capped at 2,000 per role and loaded every account on each request; it now
+    counts in the database and reads only the page it needs. Token balances come from the wallet.
+  - Applicants are told when their application is approved or rejected; users are told when a
+    subscription is granted, extended or cancelled and when support replies to a ticket.
+  - Broadcasts also create a dashboard notification for each recipient and record how many were reached.
+- pricing_routes.py
+  - **Token costs could never be saved**: one check required `token_costs.flat.match_request`, another
+    removed it from the same request. The per-level match-request table is validated instead.
+  - Region pricing for "Asia-Pacific" returned 404 (the hyphen was turned into a space).
+- main.py: `/admin-dashboard` serves the thin shell; the old admin page addresses redirect.
+
+## Tests
+- `backend/tests/test_admin_payment_rules.py` – payment decision rules, the messages sent to customers,
+  notification identity fields and the token-cost check (`python -m unittest discover -s tests`).
+
+## Not changed / still open
+- Sub-admins are sent to `/admin-dashboard` after sign-in, but every admin API accepts only the `admin`
+  role, so they are returned to the sign-in page. Giving sub-admins scoped access needs a permission
+  model on the server; it was not invented here.
+- Stats requests are listed by the server without filters, so status, type and search are applied to
+  the loaded page (100 requests per page, open requests are always included on page 1).
+- Receipt previews are shown for image receipts; PDF receipts open in a new tab.
+
