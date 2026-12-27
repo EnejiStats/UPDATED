@@ -160,6 +160,8 @@ export const usersApi = {
   decide: (kind: 'scout' | 'player', id: string, approve: boolean, reason = '') => apiCall<Dict>(`/admin/${approve ? 'approve' : 'reject'}-${kind}/${enc(id)}`, body('POST', approve ? {} : { reason })),
   backgroundChecks: (p: { status?: string; page: number; limit: number }, signal?: Sig) => get(`/admin/background-checks${query(p)}`, signal),
   decideBackground: (uid: string, approve: boolean, reason = '') => apiCall<Dict>(`/admin/background-checks/${enc(uid)}/${approve ? 'approve' : 'reject'}`, body('POST', approve ? {} : { reason })),
+  deletionRequests: (p: { status?: string; page: number; limit: number }, signal?: Sig) => get(`/admin/account-deletions${query(p)}`, signal),
+  decideDeletion: (requestId: string, approve: boolean, reason = '') => apiCall<Dict>(`/admin/account-deletions/${enc(requestId)}/${approve ? 'approve' : 'decline'}`, body('POST', { reason })),
   staff: (p: { search?: string; role?: string; state?: string; page: number; limit: number }, signal?: Sig) => get(`/admin/sub-admins${query(p)}`, signal),
   createStaff: (data: Dict) => apiCall<Dict>('/admin/sub-admins', body('POST', data)),
   deleteStaff: (id: string) => apiCall<Dict>(`/admin/sub-admins/${enc(id)}`, { method: 'DELETE' }),

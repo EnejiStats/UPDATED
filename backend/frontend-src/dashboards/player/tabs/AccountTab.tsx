@@ -1,15 +1,15 @@
 /**
  * AccountTab — editable contact details and photo, privacy & security
- * settings, read-only account information and the deactivation request.
+ * settings, read-only account information and the account deletion request.
  *
  * Identity fields set at registration (name, date of birth, position,
  * playing category, player ID, email) are read-only for the player.
  */
 import { useEffect, useState } from 'preact/hooks';
 import { ApiError, playerApi } from '../api';
-import ConfirmDialog from '../components/ConfirmDialog';
 import { imageFallback, initialsAvatar, playerCategory, playerPhoto, playerPositionDisplay, playerShortName } from '../lib/format';
 import { useDashboard } from '../state/usePlayerDashboard';
+import DangerZone from './account/DangerZone';
 import SettingsModal from './account/SettingsModal';
 
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
@@ -17,15 +17,13 @@ const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 interface EditForm { current_club: string; phone: string; whatsapp: string; instagram: string; twitter: string; }
 
 export default function AccountTab({ active }: { active: boolean }) {
-  const { data, uid, toast, patch, reload, logout, requestedSubTab } = useDashboard();
+  const { data, uid, toast, patch, reload, requestedSubTab } = useDashboard();
   const { player } = data;
   const [form, setForm] = useState<EditForm | null>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [confirmDeactivate, setConfirmDeactivate] = useState(false);
-  const [deactivating, setDeactivating] = useState(false);
 
   useEffect(() => { if (active && requestedSubTab === 'settings') setSettingsOpen(true); }, [active, requestedSubTab]);
   useEffect(() => () => { if (photoPreview) URL.revokeObjectURL(photoPreview); }, [photoPreview]);
@@ -75,17 +73,6 @@ export default function AccountTab({ active }: { active: boolean }) {
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Your changes could not be saved. Please try again.', 'error');
     } finally { setSaving(false); }
-  };
-
-  const deactivate = async (reason: string) => {
-    setDeactivating(true);
-    try {
-      const result = await playerApi.deactivate(uid, reason || 'Player-initiated deactivation request');
-      toast(result?.message || 'Deactivation request submitted. An admin will review within 2–3 business days.', 'warning', 6000);
-      setConfirmDeactivate(false);
-    } catch (error) {
-      toast(error instanceof ApiError ? error.message : 'Failed to submit deactivation request. Please try again or contact support@enejistats.com.', 'error');
-    } finally { setDeactivating(false); }
   };
 
   return (
@@ -153,22 +140,10 @@ export default function AccountTab({ active }: { active: boolean }) {
 
         <div class="section-divider"></div>
 
-        <div class="settings-section">
-          <h4 style="color:#dc2626;">Danger Zone</h4>
-          <p class="settings-section__hint">Account deactivation is irreversible. All data will be archived.</p>
-          <button type="button" class="btn btn-danger btn-sm" onClick={() => setConfirmDeactivate(true)}><i class="fas fa-user-slash" aria-hidden="true"></i> Request Account Deactivation</button>
-          <button type="button" class="btn btn-outline btn-sm" style="margin-left:0.5rem;" onClick={logout}><i class="fas fa-sign-out-alt" aria-hidden="true"></i> Logout</button>
-        </div>
+        <DangerZone active={active} accountName={`the account of ${playerShortName(player) || 'this player'}`} />
       </div>
 
       {settingsOpen ? <SettingsModal onClose={() => setSettingsOpen(false)} /> : null}
-
-      {confirmDeactivate ? (
-        <ConfirmDialog danger icon="fa-user-slash" title="Request account deactivation"
-          message="Your account will remain active until an admin confirms. This action cannot be undone."
-          reasonLabel="Reason" confirmLabel="Submit request" busy={deactivating}
-          onConfirm={(reason) => { void deactivate(reason); }} onCancel={() => setConfirmDeactivate(false)} />
-      ) : null}
     </div>
   );
 }

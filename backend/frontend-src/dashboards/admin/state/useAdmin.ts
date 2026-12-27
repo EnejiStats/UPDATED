@@ -88,7 +88,7 @@ export function useAction(toast: ToastFn) {
   return { busy, run };
 }
 
-const EMPTY_QUEUE: WorkQueue = { payments: 0, approvals: 0, payouts: 0, tickets: 0, background: 0 };
+const EMPTY_QUEUE: WorkQueue = { payments: 0, approvals: 0, payouts: 0, tickets: 0, background: 0, deletions: 0 };
 const QUEUE_REFRESH_MS = 60000;
 
 /** Counts of work waiting for an administrator; refreshed every minute while the page is visible. */
@@ -106,6 +106,7 @@ export function useWorkQueue(enabled: boolean): { queue: WorkQueue; refreshQueue
         financeApi.payouts({ status: 'pending', page: 1, limit: 1 }, s),
         messagesApi.tickets({ status: 'open', page: 1, limit: 1 }, s),
         usersApi.backgroundChecks({ status: 'pending', page: 1, limit: 1 }, s),
+        usersApi.deletionRequests({ status: 'pending', page: 1, limit: 1 }, s),
       ]);
       if (s.aborted) return;
       const value = (index: number): any => (results[index].status === 'fulfilled' ? (results[index] as PromiseFulfilledResult<any>).value : null);
@@ -115,6 +116,7 @@ export function useWorkQueue(enabled: boolean): { queue: WorkQueue; refreshQueue
         payouts: value(3) ? toNumber(value(3).total) : current.payouts,
         tickets: value(4) ? toNumber(value(4).stats?.open ?? value(4).total) : current.tickets,
         background: value(5) ? toNumber(value(5).total) : current.background,
+        deletions: value(6) ? toNumber(value(6).total) : current.deletions,
       }));
     };
     void load();

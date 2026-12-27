@@ -37,6 +37,9 @@ ENDPOINTS COVERED (38 unique paths):
   POST   /api/club/{uid}/logo
   PUT    /api/club/{uid}/management
   POST   /api/club/{uid}/change-password
+  GET    /api/club/{uid}/account-deletion
+  POST   /api/club/{uid}/account-deletion
+  DELETE /api/club/{uid}/account-deletion
   POST   /api/club/{uid}/tokens/topup
   POST   /api/club/{uid}/tokens/verify
   POST   /api/club/{uid}/media/youtube
@@ -80,6 +83,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from stats_request_alignment import canonical_match_id, resolve_match_id, validate_stats_window, find_duplicate_stats_request, ensure_stats_request_indexes, is_duplicate_key_error, blocks_requester, hydrate_stats_rows, resolve_registered_venue, resolve_registered_club, player_profile_fields, sweep_expired_requests, kickoff_datetime, acquire_submit_lock, find_claims, claim_fields, duplicate_claim_detail, match_is_cancelled, covers_player, cancel_own_stats_request, sync_claim_keys, RELEASED_STATUSES, CLOSED_STATUSES
+import account_deletion
 from location_module import build_club_location_filter, build_stadium_location_clauses
 from pricing_module import adjust_token_wallet, account_level, write_token_ledger
 from match_lifecycle_service import MatchLifecycle, LifecycleError
@@ -341,6 +345,10 @@ class ManagementUpdateBody(BaseModel):
 class PasswordChangeBody(BaseModel):
     old_password: str
     new_password: str
+
+
+class AccountDeletionBody(BaseModel):
+    reason: str = ""
 
 
 class TokenTopupBody(BaseModel):
@@ -3242,6 +3250,84 @@ async def change_club_password(uid: str, request: Request, body: PasswordChangeB
     except Exception as e:
         logger.error(f"change_club_password error: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+# ============================================================
+# 20b. ACCOUNT DELETION REQUEST
+# ============================================================
+
+def _club_public_id(club: dict) -> str:
+    return str(club.get("club_id") or club.get("user_id") or club.get("_id", ""))
+
+
+@router.get("/club/{uid}/account-deletion")
+async def get_club_deletion_request(uid: str, request: Request):
+    """The club's latest deletion request, or {"request": null}."""
+    current_user = await get_current_user(request)
+    _require_auth(current_user, uid)
+    club = await _resolve_club(uid)
+    if not club:
+        raise HTTPException(status_code=404, detail="Club not found")
+    return MongoJSONResponse(account_deletion.public_state(await account_deletion.latest_request(database, _club_public_id(club))))
+
+
+@router.post("/club/{uid}/account-deletion")
+async def request_club_deletion(uid: str, request: Request, body: AccountDeletionBody):
+    """
+    Record the club's request to delete its account. A written reason is
+    required. The account stays active until an administrator approves the
+    request in Admin dashboard → Users → Deletion requests.
+    """
+    try:
+        current_user = await get_current_user(request)
+        _require_auth(current_user, uid)
+        club = await _resolve_club(uid)
+        if not club:
+            raise HTTPException(status_code=404, detail="Club not found")
+        now = MongoSerializer.now_utc()
+        record = await account_deletion.submit_request(
+            database, notifications_collection, user_id=_club_public_id(club), user_type="club",
+            name=str(club.get("club_name") or club.get("name") or uid), email=club.get("email", "") or "",
+            reason=body.reason, now=now,
+        )
+        await clubs_collection.update_one(
+            {"_id": club["_id"]}, {"$set": {**account_deletion.user_flags(record), "updated_at": now}},
+        )
+        return MongoJSONResponse({
+            "ok": True,
+            "message": (
+                "Your account deletion request has been sent to the EnejiStats team. "
+                "Your account stays active until an administrator confirms it."
+            ),
+            **account_deletion.public_state(record),
+        })
+    except account_deletion.DeletionRequestError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"request_club_deletion error: {e}")
+        raise HTTPException(status_code=500, detail="Your request could not be submitted. Please try again.")
+
+
+@router.delete("/club/{uid}/account-deletion")
+async def withdraw_club_deletion(uid: str, request: Request):
+    """Withdraw a deletion request that has not been decided yet."""
+    try:
+        current_user = await get_current_user(request)
+        _require_auth(current_user, uid)
+        club = await _resolve_club(uid)
+        if not club:
+            raise HTTPException(status_code=404, detail="Club not found")
+        now = MongoSerializer.now_utc()
+        record = await account_deletion.withdraw_request(database, _club_public_id(club), now)
+        await clubs_collection.update_one(
+            {"_id": club["_id"]}, {"$unset": account_deletion.CLEAR_USER_FLAGS, "$set": {"updated_at": now}},
+        )
+        return MongoJSONResponse({"ok": True, "message": "Your deletion request has been withdrawn.",
+                                  **account_deletion.public_state(record)})
+    except account_deletion.DeletionRequestError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
 # ============================================================

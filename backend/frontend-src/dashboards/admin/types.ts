@@ -43,7 +43,7 @@ export type TabId = 'overview' | 'users' | 'finance' | 'operations' | 'match-cen
 
 /** Work waiting for an administrator, shown as badges in the menu. */
 export interface WorkQueue {
-  payments: number; approvals: number; payouts: number; tickets: number; background: number;
+  payments: number; approvals: number; payouts: number; tickets: number; background: number; deletions: number;
 }
 
 export interface PricingSettings extends Dict {

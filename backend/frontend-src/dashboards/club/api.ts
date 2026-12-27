@@ -7,6 +7,7 @@
  * pricing_module.py, match_centre_routes.py, main.py).
  */
 import type {
+  DeletionState,
   Achievement, AuthUser, BootstrapContext, Club, ClubNotification, ClubPhoto, ClubProfileUpdate, Competition, Dict,
   ManagementPerson, MatchRecord, SquadPlayer, SupportMessage, SupportTicket, TokenPackage, TokenWallet, Transaction,
 } from './types';
@@ -152,6 +153,9 @@ export const clubApi = {
   uploadBadge: (uid: string, file: File) => { const form = new FormData(); form.append('photo', file); return apiCall<{ ok: boolean; photo_url?: string }>(`${club(uid)}/logo`, { method: 'POST', body: form }); },
   saveManagement: (uid: string, management: ManagementPerson[]) => apiCall<{ ok: boolean }>(`${club(uid)}/management`, jsonBody('PUT', { management })),
   changePassword: (uid: string, old_password: string, new_password: string) => apiCall<Dict>(`${club(uid)}/change-password`, jsonBody('POST', { old_password, new_password })),
+  deletionRequest: (uid: string, signal?: AbortSignal) => apiCall<DeletionState>(`${club(uid)}/account-deletion`, { signal }),
+  requestDeletion: (uid: string, reason: string) => apiCall<DeletionState>(`${club(uid)}/account-deletion`, jsonBody('POST', { reason })),
+  withdrawDeletion: (uid: string) => apiCall<DeletionState>(`${club(uid)}/account-deletion`, { method: 'DELETE' }),
 
   statsSummary: (uid: string, signal?: AbortSignal) => apiCall<Dict>(`${club(uid)}/stats/summary`, { signal }),
   matches: (uid: string, signal?: AbortSignal) => apiCall<{ matches?: MatchRecord[] } | MatchRecord[]>(`${club(uid)}/matches?limit=1000&page=1`, { signal }),

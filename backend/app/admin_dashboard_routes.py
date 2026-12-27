@@ -63,6 +63,11 @@ POST   /api/admin/payments/{tx_ref}/reject
 POST   /api/admin/payments/{tx_ref}/mark-pnr
 POST   /api/admin/payments/{tx_ref}/confirm-payment
 
+# ── ACCOUNT DELETION REQUESTS ────────────────────────────────────────
+GET    /api/admin/account-deletions
+POST   /api/admin/account-deletions/{request_id}/approve
+POST   /api/admin/account-deletions/{request_id}/decline
+
 # ── SUBSCRIPTIONS ────────────────────────────────────────────────────
 GET    /api/admin/subscriptions
 POST   /api/admin/subscriptions/grant
@@ -137,6 +142,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
+import account_deletion
 from pymongo.errors import DuplicateKeyError
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -1141,17 +1147,113 @@ async def user_action(uid: str, action: str, request: Request):
         return JSONResponse({"success": True, "message": "User email verified"})
 
     elif action == "delete":
-        await col.delete_one({id_field: doc_id})
-        tok_col = _token_col(role)
-        if tok_col is not None:
-            await tok_col.delete_many({id_field: doc_id})
-        if users_collection is not None:
-            await users_collection.delete_many({"$or": [{"user_id": uid}, {"unique_id": uid}]})
-        _log(admin_id, "admin", "user_deleted", f"Deleted {role}:{uid}")
+        await _delete_account(doc, role, id_field, uid)
+        if database is not None:
+            # A deletion the owner asked for is settled by this direct delete too.
+            await database[account_deletion.COLLECTION].update_many(
+                {"user_id": {"$in": [uid, str(doc_id)]}, "status": account_deletion.PENDING},
+                {"$set": {"status": account_deletion.APPROVED, "decided_at": _now(), "decided_by": admin_id, "updated_at": _now()}},
+            )
+        _log(admin_id, "admin", "user_deleted", f"Deleted {role}:{uid}" + (f" — {reason}" if reason else ""))
         return JSONResponse({"success": True, "message": "User deleted"})
 
     else:
         raise HTTPException(status_code=400, detail=f"Unknown action: {action}")
+
+
+async def _delete_account(doc: dict, role: str, id_field: str, uid: str) -> None:
+    """Remove an account record, its token wallet and its login row."""
+    col = _role_col_map()[role][0]
+    doc_id = doc.get(id_field)
+    await col.delete_one({"_id": doc["_id"]})
+    tok_col = _token_col(role)
+    if tok_col is not None and doc_id:
+        await tok_col.delete_many({id_field: doc_id})
+    if users_collection is not None:
+        ids = [value for value in {uid, str(doc_id or "")} if value]
+        await users_collection.delete_many({"$or": [{"user_id": {"$in": ids}}, {"unique_id": {"$in": ids}}]})
+
+
+# ============================================================
+# ── ACCOUNT DELETION REQUESTS (from the player and club Account tabs) ──
+# ============================================================
+
+@router.get("/api/admin/account-deletions")
+async def list_account_deletions(request: Request, status: str = "pending", page: int = 1, limit: int = 20):
+    """Deletion requests submitted by players and clubs, newest first, with a count per status."""
+    await _require_admin(request)
+    col = _require_collection(database, "database")[account_deletion.COLLECTION]
+    status = (status or "").strip().lower()
+    filt: Dict[str, Any] = {"status": status} if status in account_deletion.STATUSES else {}
+    page, limit = max(1, page), max(1, min(limit, 100))
+    total = await col.count_documents(filt)
+    docs = await col.find(filt).sort("requested_at", -1).skip((page - 1) * limit).limit(limit).to_list(limit)
+    rows = _ss(docs)
+    for row in rows:
+        found = await _find_user(str(row.get("user_id") or ""))
+        row["account_exists"] = bool(found)
+        if found:
+            account = found[0]
+            row["account"] = {
+                "name": _display_name(account), "email": account.get("email", "") or "",
+                "phone": account.get("phone", "") or "", "country": account.get("country", "") or "",
+                "created_at": _sv(account.get("created_at")), "is_verified": bool(account.get("is_verified")),
+                "is_active": account.get("is_active", True) is not False,
+                "photo_url": account.get("photo_url") or account.get("profile_photo") or "",
+            }
+    summary = {name: await col.count_documents({"status": name}) for name in account_deletion.STATUSES}
+    return JSONResponse({"requests": rows, "total": total, "page": page, "limit": limit, "summary": summary})
+
+
+@router.post("/api/admin/account-deletions/{request_id}/{action}")
+async def decide_account_deletion(request_id: str, action: str, request: Request):
+    """approve → the account is deleted and the owner is emailed; decline → the account stays and the owner is told why."""
+    admin = await _require_admin(request)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    note = str((body or {}).get("reason") or "").strip()[:500]
+    admin_id = admin.get("admin_id") or str(admin.get("_id", ""))
+    action = action.lower()
+    col = _require_collection(database, "database")[account_deletion.COLLECTION]
+    doc = await col.find_one({"request_id": request_id})
+    problem = account_deletion.decision_error(doc, action, note)
+    if problem:
+        raise HTTPException(status_code=404 if not doc else 400, detail=problem)
+
+    uid = str(doc.get("user_id") or "")
+    role = str(doc.get("user_type") or "")
+    found = await _find_user(uid)
+    name = doc.get("user_name", "") or ""
+    email = (found[0].get("email", "") if found else "") or doc.get("user_email", "") or ""
+    now = _now()
+
+    if action == "approve":
+        if found:
+            await _delete_account(found[0], found[1], found[2], uid)
+        await col.update_one({"_id": doc["_id"]}, {"$set": {
+            "status": account_deletion.APPROVED, "decided_at": now, "decided_by": admin_id, "admin_note": note, "updated_at": now}})
+        _log(admin_id, "admin", "account_deletion_approved", f"Deleted {role}:{uid} on the owner's request {request_id}")
+        if email:
+            title = "Your account has been deleted"
+            message = ("As you requested, your EnejiStats account has been deleted. "
+                       "You can no longer sign in with it. If you did not ask for this, reply to this email straight away.")
+            greeting = f"<p style='color:#94a3b8;font-size:.88rem'>Hi <strong style='color:#f5b800'>{html_escape(name)}</strong>,</p>" if name else ""
+            inner = f"<h2 style='margin:0 0 8px;color:#fff'>{title}</h2>{greeting}<p style='color:#e2e8f0;font-size:.9rem'>{html_escape(message)}</p>"
+            await _send_bg(email, f"EnejiStats — {title}", message, _html_email(f"EnejiStats — {title}", inner))
+        return JSONResponse({"success": True, "message": "Account deleted. The owner has been emailed." if email else "Account deleted."})
+
+    await col.update_one({"_id": doc["_id"]}, {"$set": {
+        "status": account_deletion.DECLINED, "decided_at": now, "decided_by": admin_id, "admin_note": note, "updated_at": now}})
+    if found:
+        await _role_col_map()[found[1]][0].update_one(
+            {"_id": found[0]["_id"]}, {"$unset": account_deletion.CLEAR_USER_FLAGS, "$set": {"updated_at": now}})
+    _log(admin_id, "admin", "account_deletion_declined", f"Declined deletion request {request_id} for {role}:{uid} — {note}")
+    await _notify_user(uid, role, "Account deletion request declined",
+                       f"Your request to delete your account was not approved, so your account stays active. Reason: {note}",
+                       "account_deletion_declined", email=email, name=name)
+    return JSONResponse({"success": True, "message": "Request declined. The owner has been notified."})
 
 
 # ============================================================

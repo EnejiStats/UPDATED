@@ -7,6 +7,7 @@
  * club_dashboard_routes.py, match_centre_routes.py).
  */
 import type {
+  DeletionState,
   AuthUser, BootstrapContext, Competition, CompetitionApplication, ContactCard, ContentManagerContract,
   ContractsResponse, Dict, MatchRecord, Player, PlayerNotification, PlayerSettingsPayload,
   StatsRequest, StatsSummaryResponse, TokenPackage, TokenWallet, Transaction, Achievement, ClubHistoryEntry,
@@ -144,7 +145,9 @@ export const playerApi = {
   updateProfile: (uid: string, form: FormData) => apiCall<{ success: boolean; player?: Player; photo_uploaded?: boolean | null; message?: string }>(`${player(uid)}/profile`, { method: 'PATCH', body: form }),
   updateSettings: (uid: string, settings: PlayerSettingsPayload) => apiCall<{ success: boolean; message?: string }>(`${player(uid)}/settings`, jsonBody('PATCH', settings)),
   changePassword: (uid: string, current_password: string, new_password: string) => apiCall<Dict>(`${player(uid)}/change-password`, jsonBody('POST', { current_password, new_password })),
-  deactivate: (uid: string, reason: string) => apiCall<{ success?: boolean; message?: string }>(`${player(uid)}/deactivate`, jsonBody('POST', { reason })),
+  deletionRequest: (uid: string, signal?: AbortSignal) => apiCall<DeletionState>(`${player(uid)}/account-deletion`, { signal }),
+  requestDeletion: (uid: string, reason: string) => apiCall<DeletionState>(`${player(uid)}/account-deletion`, jsonBody('POST', { reason })),
+  withdrawDeletion: (uid: string) => apiCall<DeletionState>(`${player(uid)}/account-deletion`, { method: 'DELETE' }),
 
   statsSummary: (uid: string, signal?: AbortSignal) => apiCall<StatsSummaryResponse>(`${player(uid)}/stats/summary`, { signal }),
   matches: (uid: string, signal?: AbortSignal) => apiCall<{ matches?: MatchRecord[]; match_data?: MatchRecord[] } | MatchRecord[]>(`${player(uid)}/matches`, { signal }),

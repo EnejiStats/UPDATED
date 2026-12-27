@@ -223,3 +223,7 @@ export interface BootstrapContext {
   loginUrl: string;
   brandLogo: string;
 }
+
+/** A player's / club's request to have the account deleted (account_deletion.py). */
+export interface DeletionRequest { request_id: string; status: 'pending' | 'approved' | 'declined' | 'withdrawn' | string; reason: string; requested_at?: string | null; decided_at?: string | null; admin_note?: string; }
+export interface DeletionState { request: DeletionRequest | null; message?: string; }

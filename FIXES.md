@@ -195,3 +195,37 @@ pattern as the Player and Club dashboards. Same FastAPI backend, same database, 
   the loaded page (100 requests per page, open requests are always included on page 1).
 - Receipt previews are shown for image receipts; PDF receipts open in a new tab.
 
+
+# Club Account tab + account deletion requests
+
+## Club dashboard → Account
+- The Settings view is now one **Account Settings** card in the same order as the player Account tab:
+  Edit Profile (badge + details in one form, one Save) → Management Team → Security (password, in a
+  pop-up) → Account Information → Danger Zone (Delete Account, Logout). Support stays on its sub-tab.
+- New files: `club/tabs/account/DangerZone.tsx`, `club/tabs/account/SecurityModal.tsx`.
+
+## Delete account (player and club)
+- Both Account tabs have a **Delete Account** button. It opens a confirmation pop-up with a required
+  reason (at least 10 characters); the confirm button stays disabled until the reason is written.
+- Nothing is deleted from the player/club side. The request goes to the admin dashboard and the
+  account stays active. A waiting request is shown on the tab and can be withdrawn; a declined
+  request shows the administrator's reason.
+- The player's old "Request Account Deactivation" button is replaced by this flow
+  (`player/tabs/account/DangerZone.tsx`). `POST /api/player/{uid}/deactivate` still works as an alias.
+
+## Admin dashboard → Users → Deletion requests
+- One card per request with the owner's reason, contact details and dates; counts per status.
+- **Delete account** removes the account, wallet and sign-in and emails the owner.
+  **Decline** needs a reason; the owner gets a dashboard notification and an email.
+- The waiting count appears on the Users menu badge, the sub-tab and the Overview.
+  `/admin-dashboard?page=deletions` opens the section.
+
+## Server
+- `app/account_deletion.py` (new): rules and storage, collection `account_deletion_requests`.
+- `GET | POST | DELETE /api/player/{uid}/account-deletion` and `/api/club/{uid}/account-deletion`.
+- `GET /api/admin/account-deletions`, `POST /api/admin/account-deletions/{request_id}/approve|decline`.
+- Deleting a user from Users → All users also closes that user's waiting request.
+
+## Tests
+- `backend/tests/test_account_deletion_rules.py` – reason required, one waiting request per account,
+  withdraw, and who may decide a request.

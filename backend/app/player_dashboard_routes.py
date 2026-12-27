@@ -34,6 +34,7 @@ from zoneinfo import ZoneInfo
 
 from bson import ObjectId
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+import account_deletion
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from stats_request_alignment import canonical_match_id, resolve_match_id, validate_stats_window, find_duplicate_stats_request, ensure_stats_request_indexes, is_duplicate_key_error, hydrate_stats_rows, resolve_registered_venue, resolve_registered_club, player_profile_fields, sweep_expired_requests, acquire_submit_lock, find_claims, claim_fields, duplicate_claim_detail, match_is_cancelled, covers_player, cancel_own_stats_request
@@ -4204,7 +4205,8 @@ async def change_player_password(uid: str, body: ChangePasswordBody, request: Re
 
 
 # ============================================================
-# ENDPOINT: POST /player/{uid}/deactivate
+# ENDPOINTS: /player/{uid}/account-deletion  (GET | POST | DELETE)
+# POST /player/{uid}/deactivate is kept as an alias of the POST.
 # ============================================================
 
 class DeactivateBody(BaseModel):
@@ -4214,96 +4216,76 @@ class DeactivateBody(BaseModel):
         extra = "allow"
 
 
+@router.get("/player/{uid}/account-deletion")
+async def get_account_deletion_request(uid: str, request: Request):
+    """The player's latest deletion request, or {"request": null}."""
+    await _require_player_auth(request, uid)
+    doc = await _resolve_player(uid)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Player not found")
+    return JSONResponse(account_deletion.public_state(await account_deletion.latest_request(database, _pid(doc))))
+
+
+@router.post("/player/{uid}/account-deletion")
 @router.post("/player/{uid}/deactivate")
-async def request_account_deactivation(uid: str, request: Request, body: DeactivateBody = None):
+async def request_account_deletion(uid: str, request: Request, body: DeactivateBody = None):
     """
-    Record an account deactivation request from the player.
-
-    Sets deactivation_requested=True and deactivation_requested_at on the player
-    document.  Does NOT immediately delete or disable the account — an admin must
-    confirm.  Sends an admin notification so the request is visible in the admin
-    dashboard.
-
-    Returns { "success": true, "message": "..." }
+    Record the player's request to delete their account. A written reason is
+    required. The account stays active until an administrator approves the
+    request in Admin dashboard → Users → Deletion requests.
     """
     try:
         await _require_player_auth(request, uid)
-
         doc = await _resolve_player(uid)
         if not doc:
             raise HTTPException(status_code=404, detail="Player not found")
-
-        pid_val  = _pid(doc)
-        now      = _now()
-        reason   = (body.reason or "") if body else ""
         fullname = (
             (doc.get("first_name", "") + " " + doc.get("last_name", "")).strip()
-            or doc.get("name", "")
-            or uid
+            or doc.get("name", "") or uid
         )
-
-        # Mark the request on the player document
+        record = await account_deletion.submit_request(
+            database, notifications_collection, user_id=_pid(doc), user_type="player",
+            name=fullname, email=doc.get("email", "") or "", reason=(body.reason if body else ""), now=_now(),
+        )
         await players_collection.update_one(
-            _pf(uid),
-            {
-                "$set": {
-                    "deactivation_requested":    True,
-                    "deactivation_requested_at": now,
-                    "deactivation_reason":       reason,
-                    "updated_at":                now,
-                }
-            },
+            {"_id": doc["_id"]}, {"$set": {**account_deletion.user_flags(record), "updated_at": _now()}},
         )
-
-        # Notify admins so they can review and confirm the deactivation
-        if notifications_collection is not None:
-            try:
-                await notifications_collection.insert_one({
-                    "user_type":  "admin",
-                    "type":       "account_deactivation_request",
-                    "title":      "Account Deactivation Request",
-                    "message":    (
-                        f"Player {fullname} ({pid_val}) has requested account "
-                        f"deactivation. Reason: {reason or 'Not specified'}."
-                    ),
-                    "extra_data": {
-                        "player_id":   pid_val,
-                        "player_name": fullname,
-                        "reason":      reason,
-                        "requested_at": now.isoformat() if hasattr(now, "isoformat") else str(now),
-                    },
-                    "read":       False,
-                    "isRead":     False,
-                    "created_at": now,
-                    "createdAt":  now,
-                })
-            except Exception as notify_exc:
-                if logger:
-                    logger.warning(
-                        "deactivate: admin notification failed for %s: %s",
-                        uid, notify_exc,
-                    )
-
         if logger:
-            logger.info(
-                "[player_dashboard] deactivation request recorded for player %s", uid
-            )
-
+            logger.info("[player_dashboard] deletion request %s recorded for player %s", record["request_id"], uid)
         return JSONResponse({
             "success": True,
             "message": (
-                "Your account deactivation request has been submitted. "
-                "An admin will review it within 2–3 business days. "
-                "Your account remains active until confirmed."
+                "Your account deletion request has been sent to the EnejiStats team. "
+                "Your account stays active until an administrator confirms it."
             ),
+            **account_deletion.public_state(record),
         })
-
+    except account_deletion.DeletionRequestError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
     except HTTPException:
         raise
-    except Exception as exc:
+    except Exception:
         if logger:
-            logger.exception("request_account_deactivation error for uid=%s", uid)
-        raise HTTPException(status_code=500, detail=str(exc))
+            logger.exception("request_account_deletion error for uid=%s", uid)
+        raise HTTPException(status_code=500, detail="Your request could not be submitted. Please try again.")
+
+
+@router.delete("/player/{uid}/account-deletion")
+async def withdraw_account_deletion(uid: str, request: Request):
+    """Withdraw a deletion request that has not been decided yet."""
+    try:
+        await _require_player_auth(request, uid)
+        doc = await _resolve_player(uid)
+        if not doc:
+            raise HTTPException(status_code=404, detail="Player not found")
+        record = await account_deletion.withdraw_request(database, _pid(doc), _now())
+        await players_collection.update_one(
+            {"_id": doc["_id"]}, {"$unset": account_deletion.CLEAR_USER_FLAGS, "$set": {"updated_at": _now()}},
+        )
+        return JSONResponse({"success": True, "message": "Your deletion request has been withdrawn.",
+                             **account_deletion.public_state(record)})
+    except account_deletion.DeletionRequestError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 # ============================================================
 # ENDPOINT: GET /token/costs

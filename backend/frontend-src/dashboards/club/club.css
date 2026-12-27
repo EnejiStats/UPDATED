@@ -230,3 +230,23 @@ body.modal-open { overflow: hidden; }
   .cd-core .contact-icon-btn { border: 1px solid #cbd5e1 !important; background: #fff !important; color: #1e293b !important; }
   .cd-core a { color: inherit !important; text-decoration: none !important; }
 }
+
+/* ── Account tab: one settings card in sections, as on the player dashboard ── */
+.cd-core .settings-section { padding: 1rem 0; }
+.cd-core .settings-section:first-of-type { padding-top: .25rem; }
+.cd-core .settings-section h4 { font-size: .88rem; font-weight: 800; color: #1e293b; margin-bottom: .5rem; }
+.cd-core .settings-section__hint { font-size: .82rem; color: #64748b; margin-bottom: .65rem; line-height: 1.5; }
+.cd-core .settings-section__action { margin-top: .65rem; }
+.cd-core .section-divider { border-top: 1px solid #f0f4f8; margin: .25rem 0; }
+.cd-core .settings-open-btn { display: inline-flex; align-items: center; gap: .5rem; background: var(--primary); color: #fff; border: none; border-radius: 8px; padding: .65rem 1.25rem; font-size: .9rem; font-weight: 700; cursor: pointer; transition: background .2s; margin-top: .25rem; }
+.cd-core .settings-open-btn:hover { background: var(--primary-light); }
+.cd-core .settings-open-btn:focus-visible { outline: 3px solid rgba(59,130,246,.45); outline-offset: 2px; }
+.cd-core .form-label { display: block; font-size: .8rem; font-weight: 700; color: #374151; margin-bottom: .35rem; }
+
+/* ── Account tab: danger zone (account deletion request) ── */
+.cd-core .danger-title { color: #dc2626 !important; }
+.cd-core .danger-note { display: flex; flex-direction: column; gap: .3rem; background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #dc2626; border-radius: 8px; padding: .75rem .9rem; margin-bottom: .75rem; font-size: .82rem; color: #7f1d1d; line-height: 1.5; }
+.cd-core .danger-note--info { background: #f8fafc; border-color: #e2e8f0; border-left-color: #64748b; color: #334155; }
+.cd-core .danger-note__reason { overflow-wrap: anywhere; }
+.cd-core .confirm-dialog__hint { font-size: .76rem; color: #64748b; margin-top: .3rem; }
+.cd-core .form-group label.file-btn { display: inline-flex; margin-bottom: 0; color: var(--primary); text-transform: none; letter-spacing: 0; }

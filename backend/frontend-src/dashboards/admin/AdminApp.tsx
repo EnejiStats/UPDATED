@@ -22,7 +22,7 @@ interface TabDef { id: TabId; label: string; icon: string; load: () => Promise<{
 
 const TABS: TabDef[] = [
   { id: 'overview', label: 'Overview', icon: 'fa-chart-pie', load: () => import('./tabs/OverviewTab') },
-  { id: 'users', label: 'Users', icon: 'fa-users', load: () => import('./tabs/UsersTab'), count: (q) => q.approvals + q.background },
+  { id: 'users', label: 'Users', icon: 'fa-users', load: () => import('./tabs/UsersTab'), count: (q) => q.approvals + q.background + q.deletions },
   { id: 'finance', label: 'Finance', icon: 'fa-wallet', load: () => import('./tabs/FinanceTab'), count: (q) => q.payments + q.payouts },
   { id: 'operations', label: 'Operations', icon: 'fa-list-check', load: () => import('./tabs/OperationsTab') },
   { id: 'match-centre', label: 'Match Centre', icon: 'fa-futbol', load: () => import('./tabs/MatchCentreTab') },
@@ -35,7 +35,7 @@ const INACTIVITY_MS = 15 * 60 * 1000;
 /** Addresses used by the previous admin console (?page=…) keep opening the matching section. */
 const LEGACY_PAGES: Record<string, [TabId, string?]> = {
   overview: ['overview'], dashboard: ['overview'],
-  users: ['users', 'all'], approvals: ['users', 'approvals'], staff: ['users', 'staff'], 'sub-admins': ['users', 'staff'],
+  users: ['users', 'all'], approvals: ['users', 'approvals'], deletions: ['users', 'deletions'], 'account-deletions': ['users', 'deletions'], 'deletion-requests': ['users', 'deletions'], staff: ['users', 'staff'], 'sub-admins': ['users', 'staff'],
   background: ['users', 'background'], 'bg-checks': ['users', 'background'], 'background-checks': ['users', 'background'],
   payments: ['finance', 'payments'], 'payment-intents': ['finance', 'payments'], receipts: ['finance', 'payments'],
   subscriptions: ['finance', 'subscriptions'], trials: ['finance', 'subscriptions'], payouts: ['finance', 'payouts'], tokens: ['finance', 'tokens'],
@@ -177,7 +177,7 @@ export default function AdminApp() {
 
   const adminName = personName(auth.admin, 'Administrator');
   const current = TABS.find((tab) => tab.id === activeTab) ?? TABS[0];
-  const waiting = queue.payments + queue.approvals + queue.payouts + queue.tickets + queue.background;
+  const waiting = queue.payments + queue.approvals + queue.payouts + queue.tickets + queue.background + queue.deletions;
 
   return (
     <AdminContext.Provider value={context}>

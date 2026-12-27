@@ -45,7 +45,7 @@ export default function OverviewTab({ active }: { active: boolean }) {
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const count = (value: number | null) => (value === null ? '—' : fmtCount(value));
   const refresh = () => { reload(); refreshQueue(); };
-  const waiting = queue.payments + queue.approvals + queue.payouts + queue.tickets + queue.background;
+  const waiting = queue.payments + queue.approvals + queue.payouts + queue.tickets + queue.background + queue.deletions;
 
   return (
     <div class="stack">
@@ -69,6 +69,7 @@ export default function OverviewTab({ active }: { active: boolean }) {
               <Kpi label="Pending payouts" value={fmtCount(queue.payouts)} icon="fa-money-bill-transfer" tone="violet" hint="DCO and supervisor" onClick={() => goTab('finance', 'payouts')} />
               <Kpi label="Open support tickets" value={fmtCount(queue.tickets)} icon="fa-headset" tone="blue" onClick={() => goTab('messages', 'support')} />
               <Kpi label="Background checks" value={fmtCount(queue.background)} icon="fa-shield-halved" tone="amber" hint="Awaiting a decision" onClick={() => goTab('users', 'background')} />
+              <Kpi label="Deletion requests" value={fmtCount(queue.deletions)} icon="fa-user-xmark" tone="red" hint="Players and clubs" onClick={() => goTab('users', 'deletions')} />
               <Kpi label="Total users" value={count(data.users)} icon="fa-users" tone="blue" onClick={() => goTab('users', 'all')} />
               <Kpi label="Active subscriptions" value={count(data.subscriptions)} icon="fa-crown" tone="green" onClick={() => goTab('finance', 'subscriptions')} />
               <Kpi label="Tokens in circulation" value={count(data.tokens)} icon="fa-coins" tone="gold" hint={data.wallets === null ? undefined : `${fmtCount(data.wallets)} wallets`} onClick={() => goTab('finance', 'tokens')} />
