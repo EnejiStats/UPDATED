@@ -2637,7 +2637,8 @@ async def get_sent_match_requests(uid: str, request: Request):
             .limit(100)
             .to_list(length=100)
         )
-        return MongoJSONResponse(MongoSerializer.serialize_documents([mrs.public_view(d, uid) for d in docs]))
+        return MongoJSONResponse(MongoSerializer.serialize_documents(
+            await _attach_opponent_cards([mrs.public_view(d, uid) for d in docs], uid)))
     except HTTPException:
         raise
     except Exception as e:
@@ -2663,7 +2664,8 @@ async def get_received_match_requests(uid: str, request: Request):
             .limit(100)
             .to_list(length=100)
         )
-        return MongoJSONResponse(MongoSerializer.serialize_documents([mrs.public_view(d, uid) for d in docs]))
+        return MongoJSONResponse(MongoSerializer.serialize_documents(
+            await _attach_opponent_cards([mrs.public_view(d, uid) for d in docs], uid)))
     except HTTPException:
         raise
     except Exception as e:
@@ -4873,6 +4875,109 @@ def _club_search_category(club: Dict[str, Any]) -> str:
     return ""
 
 
+_CLUB_VENUE_FIELDS = (
+    "venue_name", "venue_detailed_address", "venue_country", "venue_country_code", "venue_state",
+    "venue_region", "venue_province", "venue_lga", "venue_city", "venue_type", "venue_capacity",
+)
+
+
+async def _club_home_venue(club: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    A club's home ground as the venue_* fields the match forms use.
+
+    The registered venue (primary_ground_id) wins; what the club typed at
+    registration fills the gaps. GPS coordinates are never included.
+    """
+    venue: Dict[str, Any] = {
+        "venue_id": "",
+        "venue_name": str(club.get("stadium") or club.get("home_ground") or "").strip(),
+        "venue_detailed_address": str(club.get("stadium_address") or club.get("venue_address") or "").strip(),
+        "venue_country": club.get("country") or "",
+        "venue_country_code": str(club.get("country_code") or "").upper(),
+        "venue_state": club.get("state") or club.get("region") or "",
+        "venue_region": club.get("region") or "",
+        "venue_province": club.get("province") or "",
+        "venue_lga": club.get("lga") or "",
+        "venue_city": club.get("city") or club.get("town") or "",
+        "venue_type": "",
+        "venue_capacity": None,
+    }
+    ground_id = str(club.get("primary_ground_id") or "").strip()
+    registered = await resolve_registered_venue(venues_collection, ground_id) if ground_id else None
+    if registered:
+        venue["venue_id"] = registered.get("venue_id") or ground_id
+        for key in _CLUB_VENUE_FIELDS:
+            if registered.get(key) not in (None, ""):
+                venue[key] = registered[key]
+    venue["venue_registered"] = bool(registered)
+    # Older screens read the address under this key.
+    venue["venue_address"] = venue["venue_detailed_address"]
+    return venue
+
+
+def _club_search_metrics(performance: Dict[str, Any]) -> Dict[str, Any]:
+    """One predictable set of numbers per club, whichever names the stored stats use."""
+    metrics: Dict[str, Any] = {}
+    for metric in _CLUB_SEARCH_METRIC_ALIASES:
+        value = _club_search_metric(performance, metric)
+        metrics[metric] = round(value, 2) if value is not None else None
+    for key, aliases in (("matches_played", ("matches_played", "matchesPlayed", "played")),
+                         ("wins", ("wins", "win_count"))):
+        value = next((_numeric_metric(performance.get(a)) for a in aliases
+                      if _numeric_metric(performance.get(a)) is not None), None)
+        metrics[key] = int(value) if value is not None else None
+    return metrics
+
+
+def _club_public_card(club: Dict[str, Any]) -> Dict[str, Any]:
+    """What one club may see about another before a match is agreed. No contact details."""
+    return {
+        "club_id": club.get("club_id") or str(club.get("user_id") or club.get("_id") or ""),
+        "club_name": club.get("club_name") or club.get("name") or "",
+        "club_nickname": club.get("club_nickname") or "",
+        "club_category": _club_search_category(club),
+        "photo_url": club.get("photo_url") or club.get("badge_url") or club.get("logo_url") or club.get("logo") or "",
+        "city": club.get("city") or club.get("town") or "",
+        "lga": club.get("lga") or "",
+        "state": club.get("state") or club.get("region") or "",
+        "country": club.get("country") or "",
+        "home_ground": club.get("stadium") or club.get("home_ground") or "",
+        "is_verified": bool(club.get("is_verified")),
+    }
+
+
+async def _attach_opponent_cards(views: List[Dict[str, Any]], uid: str) -> List[Dict[str, Any]]:
+    """Adds the other club's badge, level and location to each match request (one lookup for the whole list)."""
+    try:
+        other_ids = set()
+        for view in views:
+            requester = str(view.get("requesting_club_id") or view.get("club_id") or "")
+            other = str(view.get("requested_club_id") or "") if requester == str(uid) else requester
+            view["_other_id"] = other
+            if other:
+                other_ids.add(other)
+        cards: Dict[str, Dict[str, Any]] = {}
+        if other_ids:
+            ids = sorted(other_ids)
+            rows = await clubs_collection.find(
+                {"$or": [{"club_id": {"$in": ids}}, {"user_id": {"$in": ids}}]}
+            ).to_list(length=len(ids) * 2)
+            for row in rows:
+                card = _club_public_card(row)
+                for key in (row.get("club_id"), row.get("user_id")):
+                    if key not in (None, ""):
+                        cards[str(key)] = card
+        for view in views:
+            card = cards.get(view.pop("_other_id", ""))
+            if card:
+                view["opponent_club"] = card
+    except Exception as exc:
+        logger.warning("Match request club details unavailable: %s", exc)
+        for view in views:
+            view.pop("_other_id", None)
+    return views
+
+
 @router.get("/clubs/search")
 async def search_clubs(
     request: Request,
@@ -5020,6 +5125,17 @@ async def search_clubs(
                 if matching_count > skip + limit:
                     break
                 if matching_count > skip and len(results) < limit:
+                    # Cards always show real numbers: when the profile holds none, they are
+                    # worked out from the club's recorded matches (same source as the filters).
+                    if any(_club_search_metric(performance, metric) is None for metric in _CLUB_SEARCH_METRIC_ALIASES):
+                        try:
+                            card_rows = await _club_match_records(
+                                str(c.get("club_id") or c.get("user_id") or c.get("_id") or ""), c, limit=1000)
+                            if card_rows:
+                                performance = _club_search_performance(c, card_rows)
+                        except Exception as exc:
+                            logger.warning("Club search performance unavailable for %s: %s", c.get("club_id"), exc)
+                    home_venue = await _club_home_venue(c)
                     results.append({
                         "_id": str(c.get("_id", "")),
                         "club_id": c.get("club_id", ""),
@@ -5033,19 +5149,17 @@ async def search_clubs(
                         "lga": c.get("lga", ""),
                         "city": c.get("city", "") or c.get("town", ""),
                         "country": c.get("country", ""),
-                        "photo_url": c.get("photo_url") or c.get("badge_url") or c.get("logo_url") or "",
-                        "badge_url": c.get("badge_url") or c.get("logo_url") or c.get("photo_url") or "",
-                        "home_ground": c.get("home_ground") or c.get("stadium", ""),
+                        "photo_url": c.get("photo_url") or c.get("badge_url") or c.get("logo_url") or c.get("logo") or "",
+                        "badge_url": c.get("badge_url") or c.get("logo_url") or c.get("photo_url") or c.get("logo") or "",
+                        "home_ground": home_venue["venue_name"],
                         "primary_ground_id": c.get("primary_ground_id") or "",
-                        "venue_id": c.get("primary_ground_id") or "",
-                        "venue_name": c.get("stadium") or c.get("home_ground") or "",
-                        "venue_address": c.get("stadium_address") or c.get("venue_address") or "",
-                        "venue_detailed_address": c.get("stadium_address") or c.get("venue_address") or "",
-                        "venue_country": c.get("country") or "",
-                        "venue_country_code": c.get("country_code") or "",
-                        "venue_state": c.get("state") or c.get("region") or "",
-                        "venue_lga": c.get("lga") or "",
-                        "venue_city": c.get("city") or c.get("town") or "",
+                        **home_venue,
+                        "country_code": str(c.get("country_code") or "").upper(),
+                        "founded": c.get("founded") or c.get("founded_year") or "",
+                        "league": c.get("league") or "",
+                        "division": c.get("division") or "",
+                        "jersey_color": c.get("jersey_color") or "",
+                        "metrics": _club_search_metrics(performance),
                         "is_verified": c.get("is_verified", False),
                         "stats": performance,
                         "performance": performance,
@@ -5204,6 +5318,22 @@ def _stats_change(doc: dict, uid: str, level: str, tracking_type: Any, player_co
         raise HTTPException(422, str(exc))
     quote = mrs.price_choice(_club_quote, level, kind, count)
     return mrs.side_fields(requester, kind, count, quote), quote["total"] - current["token_cost"], True
+
+
+@router.get("/club/{uid}/match-requests/form-defaults")
+async def get_match_request_form_defaults(uid: str, request: Request):
+    """What the match request form fills in for the club itself: identity, kit, contact number and home ground."""
+    _require_auth(await get_current_user(request), uid)
+    club = await _resolve_club(uid)
+    if not club:
+        raise HTTPException(404, "Club not found")
+    phone = re.sub(r"[\s()\-]", "", str(club.get("phone") or club.get("club_phone") or club.get("contact_phone") or "")).lstrip("+")
+    return MongoJSONResponse(MongoSerializer.serialize_value({
+        **_club_public_card(club),
+        "jersey_color": club.get("jersey_color") or "",
+        "contact_phone": phone,
+        "venue": await _club_home_venue(club),
+    }))
 
 
 @router.get("/club/{uid}/match-requests/stats-options")

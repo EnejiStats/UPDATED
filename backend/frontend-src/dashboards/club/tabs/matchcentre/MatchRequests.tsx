@@ -3,11 +3,12 @@
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
 import { apiCall } from '../../api';
 import {
-  CLUBS_PER_PAGE, CLUB_CATEGORIES, CLUB_METRICS, DEFAULT_REGION_LABEL, DEFAULT_SUBREGION_LABEL, GEO_DEFAULT, PHONE_PATTERN, REQUEST_FILTERS, asList, boxesOf, cap, changedKeys, cleanThreads, clsx, clubIdOf, dedupeBy, detailKeys, diffTerms, emptyMetricFilters, flip, fmtDate, hideOnError, humanize, iRequested, isAccepted, isClosed, isMyTurn, isOpenThread, isPast, jsonBody, matchFailureOf, matchOf, normStatus, now, onInvalidField, oppIdOf, oppNameOf, posLabel, refOf, saysAlreadyAccepted, sideView, slotMs, statsChoiceLabel, statsChoiceProblem, statsNeedsPlayers, statsOf, termsOf, todayStr, uniq, useForm, useGeo, useMatchRequestQuote, useMatchStatsOptions, useNow, useTrackingQuote,
+  CLUBS_PER_PAGE, CLUB_CATEGORIES, CLUB_METRICS, DEFAULT_REGION_LABEL, DEFAULT_SUBREGION_LABEL, GEO_DEFAULT, PHONE_PATTERN, REQUEST_FILTERS, asList, boxesOf, cap, changedKeys, cleanThreads, clsx, clubIdOf, dedupeBy, detailKeys, diffTerms, emptyMetricFilters, flip, fmtDate, activeMetricKeys, hideOnError, humanize, iRequested, isAccepted, isClosed, isMyTurn, isOpenThread, isPast, jsonBody, matchFailureOf, matchOf, normStatus, now, onInvalidField, oppIdOf, oppNameOf, posLabel, refOf, saysAlreadyAccepted, sideView, slotMs, statsChoiceLabel, statsChoiceProblem, statsNeedsPlayers, statsOf, termsOf, todayStr, uniq, useForm, useGeo, useMatchFormDefaults, useMatchRequestQuote, useMatchStatsOptions, venueToForm, placeLine, normPhone, useNow, useTrackingQuote,
 } from './logic';
 import {
-  EmptyState, Field, FilterBar, Input, KvGrid, LocationFields, Modal, Pagination, QuoteBox, ReadOnlyField, Select, StatsChoiceFields, Tabs, Textarea, TokenBox, VenueInput, stripLocal,
+  EmptyState, Field, FilterBar, Input, KvGrid, LocationFields, Modal, Pagination, QuoteBox, ReadOnlyField, Select, StatsChoiceFields, Tabs, Textarea, TokenBox, VENUE_RESET, VenueInput, stripLocal,
 } from './ui';
+import ClubCard, { ClubBadge, Matchup, clubCategoryOf } from './ClubCard';
 
 /* ═══════════════════════════════════════════════════════════
    OPERATIONS: MATCH REQUESTS
@@ -79,6 +80,8 @@ export function FindClubs({ ctx, onSelect }) {
     return () => clearTimeout(t);
   }, [filtersKey, query]);
 
+  const activeMetrics = activeMetricKeys(metrics);
+
   const clearAll = () => {
     setQuery(''); setCategory(''); setCountry(''); setRegion(''); setLga(''); setMetrics(emptyMetricFilters());
   };
@@ -128,20 +131,12 @@ export function FindClubs({ ctx, onSelect }) {
         </div>
       </div>
 
-      {clubs.map((c, i) => {
-        const badge = c.photo_url || c.badge_url || c.logo || c.photo;
-        const name = c.club_name || c.name || '—';
-        const ground = c.home_ground || c.stadium;
-        return (<div key={c._id || c.club_id || i} class="club-card" onClick={() => onSelect(c)}>
-            {badge ? (<img class="club-badge" src={badge} alt={name} onError={hideOnError} />) : (<div class="club-badge fallback">⚽</div>)}
-            <div style="flex:1;">
-              <div style="font-weight:800;font-size:0.9rem;">{name}</div>
-              <div class="fhint">{cap(humanize(c.club_category || c.category || c.club_level || ''))} · {c.state || c.city || '—'} · {c.country || 'Nigeria'}</div>
-              {ground ? (<div class="fhint"><i class="fas fa-map-pin"></i> {ground}</div>) : null}
-            </div>
-            <button type="button" class="btn btn-primary btn-sm"><i class="fas fa-handshake"></i> Request</button>
-          </div>);
-      })}
+      {activeMetrics.length && clubs.length ? (<div class="mcx-chips" aria-label="Performance filters in use">
+          {activeMetrics.map((key) => { const [, label] = CLUB_METRICS.find(([k]) => k === key) || [key, cap(humanize(key))]; return (<span key={key} class="mcx-chip"><i class="fas fa-filter" aria-hidden="true"></i> {label}: {metrics[`${key}_min`] || '0'} – {metrics[`${key}_max`] || 'any'}</span>); })}
+        </div>) : null}
+      {clubs.length ? (<div class="mcx-grid">
+          {clubs.map((c, i) => (<ClubCard key={c._id || c.club_id || i} club={c} filters={metrics} onSelect={onSelect} />))}
+        </div>) : null}
       {clubs.length === 0 && !loading ? (<div class="card"><EmptyState icon="fa-search" text={searched ? 'No clubs found' : 'Search for clubs to send a match request'} /></div>) : null}
       {clubs.length > 0 || page > 1 ? (<Pagination page={page} hasNext={rawCount >= CLUBS_PER_PAGE} onChange={search} />) : null}
     </div>);
@@ -158,6 +153,8 @@ export function NegotiationCard({ request: r, mode, clubId, clubName, busy, erro
   // A stats change belongs to whoever made the last move: the other club when it is now our turn.
   const statsMineChanged = changed.has('stats_request') && !myTurn, statsTheirsChanged = changed.has('stats_request') && myTurn;
   const hist = Array.isArray(r.history) ? r.history : [];
+  const oppClub = r.opponent_club || {};
+  const venueName = r.venue_name || t.venue_address;
   const homeName = myPos === 'home' ? clubName : opp, awayName = myPos === 'home' ? opp : clubName;
   const cell = (k, label, v) => (<div key={label} class={clsx('neg-cell', changed.has(k) && 'changed')}><span class="kv-k">{label}{changed.has(k) ? (<em class="chg">updated</em>) : null}</span><span class="kv-v">{v || '—'}</span></div>);
   const lock = (label, v) => (<div key={label} class="neg-cell ro"><span class="kv-k"><i class="fas fa-lock"></i> {label}</span><span class="kv-v">{v || 'Not provided yet'}</span></div>);
@@ -171,7 +168,11 @@ export function NegotiationCard({ request: r, mode, clubId, clubName, busy, erro
 
   return (<div class="item-card">
       <div class="row-between" style="margin-bottom:0.3rem;">
-        <div class="item-title">{mine ? 'To' : 'From'}: {opp}</div>
+        <div class="mcx-opp">
+          <ClubBadge club={{ ...oppClub, club_name: opp }} size={42} />
+          <div><div class="item-title">{mine ? 'To' : 'From'}: {opp}</div>
+            <small>{placeLine(clubCategoryOf(oppClub), oppClub.city, oppClub.state, oppClub.country) || 'Registered club'}</small></div>
+        </div>
         <span class={`chip chip-${chip[0]}`}>{chip[1]}</span>
       </div>
       <div class="item-meta"><span style="font-family:var(--mono);">{refOf(r) || '—'}</span><span><i class="fas fa-rotate"></i> Round {(+r.revision || 0) + 1}</span><span><i class="fas fa-clock"></i> {fmtDate(r.updated_at || r.created_at || r.submitted_at)}</span></div>
@@ -183,11 +184,14 @@ export function NegotiationCard({ request: r, mode, clubId, clubName, busy, erro
           {cell('match_time', 'Kick-off', t.match_time)}
           {cell('team_position', 'Home vs away', `${homeName} vs ${awayName}`)}
           {cell('team_position', 'Your Position', posLabel(myPos))}
-          {cell('venue_address', 'Venue', t.venue_address)}
+          {cell('venue_address', 'Venue', venueName)}
+          {cell('venue_country', 'Country', t.venue_country)}
           {cell('venue_state', 'State / Region / Province / County', uniq([t.venue_state, t.venue_region, t.venue_province, t.venue_county]).join(' · '))}
           {cell('venue_lga', 'LGA / Subregion', uniq([t.venue_lga, t.venue_subregion]).join(' · '))}
           {cell('venue_city', 'City', t.venue_city)}
           {cell('venue_detailed_address', 'Detailed address', t.venue_detailed_address)}
+          {r.venue_type ? cell('venue_type', 'Pitch type', r.venue_type) : null}
+          {r.venue_capacity ? cell('venue_capacity', 'Capacity', Number(r.venue_capacity).toLocaleString()) : null}
         </div>
         {t.notes ? (<div class={clsx('item-note', changed.has('notes') && 'neg-cell changed')}><strong>{mine ? 'Your' : 'Their'} note:</strong> {t.notes}</div>) : null}
       </div>
@@ -260,6 +264,8 @@ export function RequestList({ title, icon, requests, mode, clubId, clubName, bus
     </div>);
 }
 
+const clubNameOfSide = (c) => c?.club_name || c?.name || '';
+
 export const makeRequestForm = (base = {}) => {
   const form = {
     match_date: '', match_time: '', team_position: '', ...GEO_DEFAULT, venue_address: '',
@@ -271,6 +277,7 @@ export const makeRequestForm = (base = {}) => {
   };
   // Only known form fields are copied, so server fields (ids, status, timestamps) never leak into the payload
   Object.keys(form).forEach((k) => { if (k !== 'venue_locked' && base[k] != null && base[k] !== '') form[k] = base[k]; });
+  form.venue_locked = !!(form.venue_id && form.venue_name);
   form.match_date = String(form.match_date).slice(0, 10);
   form.match_time = String(form.match_time).slice(0, 5);
   return form;
@@ -282,6 +289,12 @@ export function ResponseModal({ kind, request: r, mode, clubId, error, onClose, 
   const [jersey, setJersey] = useState(me.jersey || ''), [phone, setPhone] = useState(me.phone || ''), [reason, setReason] = useState('');
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
+  const defaults = useMatchFormDefaults(clubId);
+  useEffect(() => {
+    if (!defaults) return;
+    setJersey((v) => v || defaults.jersey_color || '');
+    setPhone((v) => v || defaults.contact_phone || '');
+  }, [defaults]);
   // The accepting club settles its own stats request here; the other club's choice is shown read-only.
   const statsConfig = useMatchStatsOptions(clubId);
   const own = statsOf(r, mine).mine, their = statsOf(r, mine).theirs;
@@ -311,8 +324,8 @@ export function ResponseModal({ kind, request: r, mode, clubId, error, onClose, 
         </div>
         <KvGrid items={[['Opponent', oppNameOf(r, mine)], ['Date', fmtDate(t.match_date)], ['Kick-off', t.match_time], ['Your position', posLabel(mine ? t.team_position : flip(t.team_position))], ['Venue', t.venue_address], ['Country', t.venue_country], ['State / Region', uniq([t.venue_state, t.venue_region, t.venue_province, t.venue_county]).join(' · ')], ['LGA / Subregion', uniq([t.venue_lga, t.venue_subregion]).join(' · ')], ['City', t.venue_city], ['Detailed address', t.venue_detailed_address], ['Their stats request', statsChoiceLabel(statsConfig, their, 'Not chosen yet')]]} />
         {accept && (!me.jersey || !me.phone) ? (<div style="margin-top:0.8rem;" class="g2">
-            <Field label="Your Jersey Color" required><Input value={jersey} required placeholder="e.g. Blue and White" onChange={setJersey} /></Field>
-            <Field label="Contact Phone" required><Input type="tel" value={phone} required pattern={PHONE_PATTERN} placeholder="080xxxxxxxx" onChange={setPhone} /></Field>
+            <Field label="Your Jersey Color" required hint={defaults?.jersey_color ? 'Filled from your club profile. You can change it.' : ''}><Input value={jersey} required placeholder="e.g. Blue and White" onChange={setJersey} /></Field>
+            <Field label="Contact Phone" required hint={defaults?.contact_phone ? 'Filled from your club profile. You can change it.' : ''}><Input type="tel" value={phone} required pattern={PHONE_PATTERN} placeholder="080xxxxxxxx" onChange={setPhone} /></Field>
           </div>) : null}
         {accept ? (<div style="margin-top:0.8rem;">
             <StatsChoiceFields config={statsConfig} kind={stats.tracking_type} count={stats.player_count} onChange={(v) => { setStats(v); setProblem(''); }}
@@ -343,7 +356,7 @@ export function MatchRequestModal({ ctx, club, editing, mode, onClose, onDone })
   const [form, set] = useForm(() => {
     if (!counter) return makeRequestForm({});
     const t = termsOf(editing), me = sideView(editing, mine).me;
-    return makeRequestForm({ ...t, venue_country_code: t.venue_country_code || undefined, venue_country: editing.venue_country, team_position: mine ? t.team_position : flip(t.team_position), jersey_color: me.jersey, contact_phone: me.phone, tracking_type: ownStats.chosen ? ownStats.tracking_type : '', player_count: ownStats.chosen && ownStats.player_count ? String(ownStats.player_count) : '' });
+    return makeRequestForm({ ...t, venue_id: editing.venue_id, venue_name: editing.venue_name, venue_type: editing.venue_type, venue_capacity: editing.venue_capacity, venue_country_code: t.venue_country_code || undefined, venue_country: editing.venue_country, team_position: mine ? t.team_position : flip(t.team_position), jersey_color: me.jersey, contact_phone: me.phone, tracking_type: ownStats.chosen ? ownStats.tracking_type : '', player_count: ownStats.chosen && ownStats.player_count ? String(ownStats.player_count) : '' });
   });
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -361,6 +374,37 @@ export function MatchRequestModal({ ctx, club, editing, mode, onClose, onDone })
   const clubName = club.club_name || club.name;
   const oppId = club.club_id || club._id;
   const reqPos = mine ? form.team_position : flip(form.team_position);
+
+  /* ── Filled in automatically, the same way the stats request form does it ── */
+  const defaults = useMatchFormDefaults(clubId);
+  const ownCard = { ...(defaults || {}), club_name: ctx.club?.club_name || ctx.club?.name || defaults?.club_name || 'Your club', photo_url: defaults?.photo_url || ctx.club?.photo_url || ctx.club?.badge_url || ctx.club?.logo || '' };
+  const ownName = ownCard.club_name;
+  const homeCard = form.team_position === 'away' ? club : ownCard, awayCard = form.team_position === 'away' ? ownCard : club;
+  // Which club's ground was filled in automatically ('' once the venue is chosen by hand).
+  const [autoVenue, setAutoVenue] = useState('');
+  const groundOf = (pos) => { const v = pos === 'home' ? defaults?.venue : club; return v && v.venue_name ? v : null; };
+  const applyGround = (pos, force) => {
+    if (counter || !pos) return;
+    const manual = !autoVenue && (form.venue_id || form.venue_address || form.venue_name);
+    if (manual && !force) return;
+    const ground = groundOf(pos);
+    if (ground) { set(venueToForm(ground)); setAutoVenue(pos); }
+    else if (autoVenue) { set({ ...VENUE_RESET, ...GEO_DEFAULT }); setAutoVenue(''); }
+  };
+  const onPosition = (pos) => { set({ team_position: pos }); applyGround(pos); };
+  const setVenueByHand = (changes) => { setAutoVenue(''); set(changes); };
+  // The club's own details can arrive after the form opens: own kit colour, number and home ground are filled in then.
+  useEffect(() => {
+    if (!defaults) return;
+    const fill = {};
+    if (!form.jersey_color && defaults.jersey_color) fill.jersey_color = defaults.jersey_color;
+    if (!form.contact_phone && (defaults.contact_phone || ctx.club?.phone)) fill.contact_phone = normPhone(defaults.contact_phone || ctx.club?.phone);
+    if (Object.keys(fill).length) set(fill);
+    if (form.team_position === 'home') applyGround('home');
+  }, [defaults]);
+  const autoNote = !autoVenue ? '' : groundOf(autoVenue)?.venue_registered
+    ? `Filled in from ${autoVenue === 'home' ? ownName : clubName}'s registered home ground, because ${autoVenue === 'home' ? 'your club is' : 'they are'} the home team. Tap Change to use another venue.`
+    : `Filled in from ${autoVenue === 'home' ? ownName : clubName}'s home ground. You can edit any of these details.`;
 
   const openThread = () => !counter && [...(ctx.matchRequests?.sent || []), ...(ctx.matchRequests?.received || [])]
     .some((x) => isOpenThread(x) && !isPast(x) && [x.requested_club_id, x.requesting_club_id].map(String).includes(String(oppId)));
@@ -435,25 +479,30 @@ export function MatchRequestModal({ ctx, club, editing, mode, onClose, onDone })
   return (<Modal title={counter ? `Counter-propose to ${clubName}` : `Send Match Request to ${clubName}`} icon={counter ? 'fa-right-left' : 'fa-handshake'} maxWidth={600} onClose={onClose}>
       <form onSubmit={onSubmit} onInvalidCapture={onInvalidField(toast)}>
         {counter ? (<div class="note" style="background:#f0f9ff;border-color:#bae6fd;color:#0369a1;margin-bottom:0.75rem;"><i class="fas fa-info-circle"></i> Edit the shared terms below. Their jersey, phone and stats request are read-only; you can change your own stats request. They will see what you changed.</div>) : null}
+        <Matchup home={homeCard} away={awayCard} pending={!form.team_position} />
         <div class="g2">
           <Field label="Match Date" required><Input type="date" min={todayStr()} value={form.match_date} required onChange={(v) => set({ match_date: v })} /></Field>
           <Field label="Match Time" required><Input type="time" value={form.match_time} required onChange={(v) => set({ match_time: v })} /></Field>
         </div>
         <Field label="Your Team Position" required>
-          <Select value={form.team_position} options={[['home', 'Home Team'], ['away', 'Away Team']]} placeholder="Select..." required onChange={(v) => set({ team_position: v })} />
+          <Select value={form.team_position} options={[['home', 'Home Team'], ['away', 'Away Team']]} placeholder="Select..." required onChange={onPosition} />
         </Field>
-        <VenueInput form={form} set={set} countries={ctx.countries} />
+        <div class="g2">
+          <ReadOnlyField label="Home Team" value={form.team_position ? clubNameOfSide(homeCard) : ''} empty="Choose your team position" />
+          <ReadOnlyField label="Away Team" value={form.team_position ? clubNameOfSide(awayCard) : ''} empty="Choose your team position" />
+        </div>
+        <VenueInput form={form} set={setVenueByHand} countries={ctx.countries} note={autoNote} />
         <LocationFields form={form} set={set} countries={ctx.countries} />
         {counter ? (<>                <div class="g2">
-            <Field label="Your Jersey Color" required><Input value={form.jersey_color} required placeholder="e.g. Blue and White" onChange={(v) => set({ jersey_color: v })} /></Field>
-            <Field label="Your Contact Phone" required><Input type="tel" value={form.contact_phone} required pattern={PHONE_PATTERN} placeholder="080xxxxxxxx" onChange={(v) => set({ contact_phone: v })} /></Field>
+            <Field label="Your Jersey Color" required hint={defaults?.jersey_color ? 'Filled from your club profile. You can change it.' : ''}><Input value={form.jersey_color} required placeholder="e.g. Blue and White" onChange={(v) => set({ jersey_color: v })} /></Field>
+            <Field label="Your Contact Phone" required hint={defaults?.contact_phone ? 'Filled from your club profile. You can change it.' : ''}><Input type="tel" value={form.contact_phone} required pattern={PHONE_PATTERN} placeholder="080xxxxxxxx" onChange={(v) => set({ contact_phone: v })} /></Field>
             <ReadOnlyField label="Their Jersey Color" value={theirs.jersey} />
             <ReadOnlyField label="Their Contact Phone" value={theirs.phone} />
           </div>
           <ReadOnlyField label="Their Stats Request" value={statsChoiceLabel(statsConfig, theirStats, 'Not chosen yet')} hint="Each club chooses and pays for its own stats." /></>)
           : (<div class="g2">
-            <Field label="Your Jersey Color" required><Input value={form.jersey_color} placeholder="e.g. Blue and White" required onChange={(v) => set({ jersey_color: v })} /></Field>
-            <Field label="Contact Phone" required hint="Nigerian format: 080xxxxxxxx or 2348xxxxxxxxx"><Input type="tel" value={form.contact_phone} placeholder="080xxxxxxxx" pattern={PHONE_PATTERN} required onChange={(v) => set({ contact_phone: v })} /></Field>
+            <Field label="Your Jersey Color" required hint={defaults?.jersey_color ? 'Filled from your club profile. You can change it.' : ''}><Input value={form.jersey_color} placeholder="e.g. Blue and White" required onChange={(v) => set({ jersey_color: v })} /></Field>
+            <Field label="Contact Phone" required hint={`${defaults?.contact_phone ? 'Filled from your club profile. ' : ''}Nigerian format: 080xxxxxxxx or 2348xxxxxxxxx`}><Input type="tel" value={form.contact_phone} placeholder="080xxxxxxxx" pattern={PHONE_PATTERN} required onChange={(v) => set({ contact_phone: v })} /></Field>
           </div>)}
         <StatsChoiceFields config={statsConfig} kind={form.tracking_type} count={form.player_count} onChange={set}
           hint="Each club chooses and pays for its own stats. The other club makes its own choice when it responds." />
@@ -578,7 +627,7 @@ export function MatchRequestsTab({ ctx }) {
   const counter = (r, mode) => {
     if (!refOf(r)) { toast('This request has no reference ID, so it cannot be modified.', 'error'); return; }
     const mine = iRequested(r, clubId, mode);
-    setModal({ type: 'form', editing: r, mode, club: { club_name: oppNameOf(r, mine), club_id: oppIdOf(r, mine) } });
+    setModal({ type: 'form', editing: r, mode, club: { ...(r.opponent_club || {}), club_name: oppNameOf(r, mine), club_id: oppIdOf(r, mine) } });
   };
   const requestStats = (id) => {
     const m = ctx.statsMatches.find((x) => x.match_id === id);

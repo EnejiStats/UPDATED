@@ -229,3 +229,23 @@ pattern as the Player and Club dashboards. Same FastAPI backend, same database, 
 ## Tests
 - `backend/tests/test_account_deletion_rules.py` – reason required, one waiting request per account,
   withdraw, and who may decide a request.
+
+## Match requests: club cards, automatic form fields and flexible metrics
+
+**Club dashboard → Match Centre → Match Requests**
+
+- **Find Clubs cards** now use the Squad tab card layout (`tabs/matchcentre/ClubCard.tsx`): club badge (initials when a logo is missing or broken), verified tick, level and nickname, flag and location, founding year / league / kit colour, the home ground with its full location (address, city, LGA, state/region, country, pitch type, capacity — GPS coordinates are never sent or shown) and a numbers strip.
+- **Numbers strip follows the filters**: every metric with a minimum or maximum set is shown first and highlighted with its range; the usual numbers (Played, Win rate, Scored, Conceded) fill the remaining cells. It is driven by the filter list, so a new filter metric appears on the cards without further changes. Chips above the results list the filters in use.
+- **Request form fills itself in** like the stats request form: Home Team / Away Team are read-only and follow "Your Team Position"; the home team's registered ground is loaded and its location fields locked (Change unlocks them; a venue typed by hand is never overwritten); kit colour and contact number come from the club profile and stay editable. A header shows both clubs with badges.
+- **Counter-proposals and accepting**: the registered venue stays locked with its saved details, and the club's own kit colour and number are filled in from its profile.
+- **Sent / Received cards** show the other club's badge, level and location, the venue name, country, pitch type and capacity.
+- **Stats request form**: kit colour and contact number are filled from the club profile (still fixed by the match when one is selected).
+
+**Server (`backend/app/club_dashboard_routes.py`)**
+
+- `GET /api/clubs/search` — each club now carries its resolved home ground (`venue_*`, `venue_registered`, no GPS), `metrics` (one predictable set of numbers, worked out from recorded matches when the profile has none), `founded`, `league`, `division`, `jersey_color`, `country_code`; the stored `logo` is used when no `photo_url` exists.
+- `GET /api/club/{uid}/match-requests/form-defaults` — new: the club's own card, kit colour, contact number and home ground for the forms.
+- `GET /api/club/{uid}/match-requests/sent|received` — each request carries `opponent_club` (badge, level, location; no contact details).
+- Tests: `backend/tests/test_match_request_club_cards.py`.
+
+Files: `club/tabs/matchcentre/{ClubCard.tsx (new), MatchRequests.tsx, StatsTracking.tsx, logic.ts, ui.tsx, matchcentre.css}`, `backend/app/club_dashboard_routes.py`, rebuilt `backend/static/dist`.

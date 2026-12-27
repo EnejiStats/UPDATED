@@ -233,6 +233,15 @@ export function StatsTrackingTab({ ctx }) {
     if (form[key] !== ownName || String(form[idKey] || '') !== String(clubId || '')) set({ [key]: ownName, [idKey]: clubId || '' });
   }, [ownName, clubId, form.club_role]);
 
+  // Contact number and kit colour come from the club profile; both stay editable unless the match fixes them.
+  const profilePhone = normPhone(club?.phone || club?.club_phone || club?.contact_phone), profileJersey = club?.jersey_color || '';
+  useEffect(() => {
+    const fill = {};
+    if (!form.contact_phone && profilePhone) fill.contact_phone = profilePhone;
+    if (!form.jersey_color && profileJersey) fill.jersey_color = profileJersey;
+    if (Object.keys(fill).length) set(fill);
+  }, [profilePhone, profileJersey, form.match_id]);
+
   const bound = ctx.statsMatches.find((m) => m.match_id === form.match_id) || null;
   const pool = bound ? bound.players.filter((p) => !p.requested) : squad;
   const applyMatch = (m, ids) => {
@@ -255,7 +264,7 @@ export function StatsTrackingTab({ ctx }) {
   const chooseMatch = (id) => {
     const m = ctx.statsMatches.find((x) => x.match_id === id);
     if (m) applyMatch(m);
-    else { setForm(makeStatsForm(ownName, clubId)); setOppCard(null); }
+    else { setForm({ ...makeStatsForm(ownName, clubId), contact_phone: profilePhone, jersey_color: profileJersey }); setOppCard(null); }
   };
   useEffect(() => {
     if (!ctx.statsIntent) return;
@@ -302,7 +311,7 @@ export function StatsTrackingTab({ ctx }) {
       ctx.refresh(['tokens', 'statsRequests']);
       setTimeout(ctx.reloadStatsMatches, 300);
       ctx.addStatsRequest({ ...payload, reference_id: r.reference_id || r.request_id, status: 'Pending', submitted_at: new Date().toISOString() });
-      setForm(makeStatsForm(ownName, clubId));
+      setForm({ ...makeStatsForm(ownName, clubId), contact_phone: profilePhone, jersey_color: profileJersey });
       setOppCard(null);
       setSubTab('history');
       ctx.scrollTop();

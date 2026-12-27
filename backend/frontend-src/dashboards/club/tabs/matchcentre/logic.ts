@@ -39,6 +39,46 @@ export const CLUB_METRICS = [
 ];
 export const emptyMetricFilters = () => Object.fromEntries(CLUB_METRICS.flatMap(([k]) => [[`${k}_min`, ''], [`${k}_max`, '']]));
 
+/* ── Club card numbers: whatever is being filtered is always shown first ── */
+const pctText = (v) => `${Math.round(v * 10) / 10}%`;
+const numText = (v) => String(Math.round(v * 100) / 100);
+/** Short label and formatter for each number a club card can show. Unknown keys still render with a readable label. */
+export const CARD_METRIC_VIEW = {
+  matches_played: ['Played', (v) => String(Math.round(v))],
+  win_rate: ['Win rate', pctText],
+  goals_scored: ['Scored', numText],
+  goals_conceded: ['Conceded', numText],
+  possession: ['Possession', pctText],
+  short_passes: ['Short passes', numText],
+  long_passes: ['Long passes', numText],
+};
+export const CARD_DEFAULT_METRICS = ['matches_played', 'win_rate', 'goals_scored', 'goals_conceded'];
+export const CARD_MIN_CELLS = 4;
+/** A club's value for one metric, or null when nothing has been recorded. */
+export const metricOf = (club, key) => {
+  const raw = club?.metrics?.[key];
+  if (raw == null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+};
+/** Metric keys that currently have a minimum or maximum set, in the order of the filter panel. */
+export const activeMetricKeys = (filters) => uniq(Object.keys(filters || {})
+  .filter((k) => /_(min|max)$/.test(k) && filters[k] !== '' && filters[k] != null)
+  .map((k) => k.replace(/_(min|max)$/, '')));
+/** The cells a club card shows: every filtered metric first, then the usual ones up to the minimum number of cells. */
+export const cardMetricCells = (club, filters) => {
+  const active = activeMetricKeys(filters);
+  const keys = [...active, ...CARD_DEFAULT_METRICS.filter((k) => !active.includes(k))].slice(0, Math.max(CARD_MIN_CELLS, active.length));
+  return keys.map((key) => {
+    const [label, format] = CARD_METRIC_VIEW[key] || [cap(humanize(key)), numText];
+    const value = metricOf(club, key);
+    const min = filters?.[`${key}_min`], max = filters?.[`${key}_max`];
+    const filtered = active.includes(key);
+    const range = !filtered ? '' : min !== '' && max !== '' ? `${min} to ${max}` : min !== '' ? `${min} or more` : `${max} or less`;
+    return { key, label, text: value == null ? '—' : format(value), empty: value == null, filtered, range };
+  });
+};
+
 export const REQUEST_FILTERS = [['all', 'All'], ['your_turn', 'Your turn'], ['waiting', 'Waiting'], ['accepted', 'Accepted'], ['closed', 'Declined / cancelled']];
 export const STATUS_BADGES = { approved: 'green', completed: 'green', accepted: 'green', rejected: 'red', cancelled: 'red', modified: 'blue' };
 
@@ -378,4 +418,40 @@ export function useForm(initial) {
   const [form, setForm] = useState(initial);
   const patch = (changes) => setForm((f) => ({ ...f, ...changes }));
   return [form, patch, setForm];
+}
+
+/* ── Match request form: what is filled in automatically ── */
+/** A club's home ground (from the club search or the form defaults) as venue_* form values. Registered grounds lock the location fields. */
+export const venueToForm = (v) => {
+  const region = v.venue_region || v.venue_state || v.venue_province || '';
+  const registered = !!(v.venue_registered && v.venue_id);
+  return {
+    venue_locked: registered, venue_id: registered ? v.venue_id : '',
+    venue_name: v.venue_name || '', venue_address: v.venue_name || '', venue_detailed_address: v.venue_detailed_address || '',
+    venue_country: v.venue_country || '', venue_country_code: String(v.venue_country_code || '').toUpperCase(),
+    venue_state: v.venue_state || region, venue_region: region, venue_province: v.venue_province || '', venue_county: '',
+    venue_lga: v.venue_lga || '', venue_subregion: v.venue_lga || '', venue_city: v.venue_city || '',
+    venue_type: v.venue_type || '', venue_capacity: v.venue_capacity ?? null, venue_gps_lat: null, venue_gps_lng: null,
+    venue_region_label: DEFAULT_REGION_LABEL, venue_subregion_label: DEFAULT_SUBREGION_LABEL,
+  };
+};
+/** Location of a club or venue as one line, most local first. */
+export const placeLine = (...parts) => uniq(parts.map((p) => String(p || '').trim())).join(', ');
+
+const formDefaultsCache = new Map();
+/** This club's own identity, kit colour, contact number and home ground, read once per session for the match request forms. */
+export function useMatchFormDefaults(clubId) {
+  const [value, setValue] = useState(null);
+  useEffect(() => {
+    if (!clubId) return undefined;
+    let alive = true;
+    if (!formDefaultsCache.has(clubId)) {
+      const pending = apiCall(`/club/${clubId}/match-requests/form-defaults`);
+      formDefaultsCache.set(clubId, pending);
+      pending.catch(() => formDefaultsCache.delete(clubId));
+    }
+    formDefaultsCache.get(clubId).then((d) => { if (alive) setValue(d || null); }).catch(() => {});
+    return () => { alive = false; };
+  }, [clubId]);
+  return value;
 }

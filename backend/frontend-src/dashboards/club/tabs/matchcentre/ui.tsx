@@ -219,7 +219,7 @@ export const VENUE_RESET = {
 };
 
 /** Venue field. A selected registered venue fills and locks every location field so only registered data shows. */
-export function VenueInput({ form, set, countries }) {
+export function VenueInput({ form, set, countries, note }) {
   const locked = !!form.venue_locked;
   const pick = (r) => {
     const code = r.country_code || (countries.find((c) => dirNorm(c.name) === dirNorm(r.country)) || {}).code || '';
@@ -235,7 +235,7 @@ export function VenueInput({ form, set, countries }) {
   };
   return (<DirectoryInput kind="venue" label="Venue / Stadium Name" required locked={locked}
       hint="Search a registered stadium or type a ground name" placeholder="Start typing stadium or ground name..."
-      value={form.venue_address || form.venue_name || ''}
+      value={(locked ? form.venue_name || form.venue_address : form.venue_address || form.venue_name) || ''}
       onText={(v) => set({ venue_address: v, venue_name: v, venue_id: '' })}
       onPick={pick} onClear={() => set(VENUE_RESET)}>
       {locked ? (<div class="dir-card">
@@ -244,6 +244,7 @@ export function VenueInput({ form, set, countries }) {
           <div>{form.venue_type || 'Venue type not specified'}{form.venue_capacity ? ` · Capacity ${Number(form.venue_capacity).toLocaleString()}` : ''}</div>
           <div>{form.venue_detailed_address || 'No detailed address registered'}</div>
         </div>) : null}
+      {note ? (<div class="note note-green" style="margin-bottom:0.6rem;"><i class="fas fa-wand-magic-sparkles"></i> {note}</div>) : null}
     </DirectoryInput>);
 }
 
@@ -265,7 +266,8 @@ export function LocationFields({ form, set, countries, fixed = {} }) {
   const locked = !!form.venue_locked;
   const regionValue = form.venue_region || form.venue_state || form.venue_province || form.venue_county || '';
   const subValue = form.venue_subregion || form.venue_lga || '';
-  const geo = useGeo(form.venue_country_code, regionValue);
+  // A registered venue shows its own saved location, so no area list is needed while it is locked.
+  const geo = useGeo(form.venue_country_code, locked ? '' : regionValue);
   const regionLabel = locked ? (form.venue_region_label || geo.regionLabel) : geo.regionLabel;
   const subregionLabel = locked ? (form.venue_subregion_label || geo.subregionLabel) : geo.subregionLabel;
 
