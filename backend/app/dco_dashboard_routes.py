@@ -31,6 +31,8 @@ from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+
+import pay_rules
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from pymongo import ReturnDocument
@@ -149,7 +151,8 @@ def _authorize(current_user: dict, identifier: str) -> None:
         role = normalize_role(current_user.get("role") or current_user.get("user_type") or "")
     except (ValueError, TypeError):
         role = ""
-    if role in {"admin", "supervisor"}:
+    # An officer's finances are private to the officer and the administrators.
+    if role == "admin":
         return
     if role != "dco":
         raise HTTPException(status_code=403, detail="DCO access required")
@@ -516,6 +519,7 @@ async def _work_rows(identifier: str, limit: int = 2000) -> List[Dict[str, Any]]
             "event_count": item.get("event_count") or 0, "player_count": item.get("player_count") or 0,
             "reason": item.get("reason") or "", "rejection_reason": item.get("rejection_reason") or item.get("review_notes") or "",
             "supervisor_id": item.get("supervisor_id") or "", "assignment_ids": item.get("assignment_ids") or [],
+            "players": item.get("players") or [],
         })
     for row in await player_stats_collection.find({"dco_id": identifier}).sort("submitted_at", -1).limit(limit).to_list(length=limit):
         item = _serialize(row)
@@ -532,22 +536,14 @@ async def _earnings_snapshot(identifier: str) -> Dict[str, Any]:
             if r["status"] in _PAID_WORK | {"submitted"} and r.get("tracking_type") != "reason"]
     doc = await _get_dco(identifier)
     tier = str(doc.get("tier", "1"))
-    rates = DEFAULT_DCO_RATES.get(f"tier{tier}", DEFAULT_DCO_RATES.get(tier, {})) or {}
+    rates = pay_rules.rate_table(pricing_service, "dco", tier)     # the admin's saved rates
     activities: List[Dict[str, Any]] = []
-    pending = 0.0
     total = 0.0
-    paid = 0.0
     for item in rows:
-        category = str(
-            item.get("match_category") or item.get("player_level") or "other"
-        ).lower().replace(" ", "_").replace("-", "_")
-        amount = float(rates.get(category, rates.get("other", 500)))
-        status = str(item.get("status") or "submitted").lower()
+        levels = pay_rules.payable_levels(item)
+        category = "club" if levels == ["club"] else levels[0]
+        amount = pay_rules.amount_for(item, rates)
         total += amount
-        if status == "paid":
-            paid += amount
-        else:
-            pending += amount
         match = item.get("match") or {}
         activities.append({
             "match": f"{match.get('homeTeam', '')} vs {match.get('awayTeam', '')}".strip(),
@@ -557,12 +553,15 @@ async def _earnings_snapshot(identifier: str) -> Dict[str, Any]:
             "status": item.get("status", "submitted"),
             "date": item.get("submitted_at") or item.get("created_at") or "",
         })
+    payouts = await _database["dco_payout_requests"].find({"dco_id": identifier}).to_list(length=2000)
+    totals = pay_rules.balance(total, payouts)    # money already requested cannot be requested again
     return {
         "total_earnings": total,
         "total_earned": total,
-        "paid_amount": paid,
-        "pending_amount": pending,
-        "available_amount": pending,
+        "paid_amount": totals["paid_amount"],
+        "requested_amount": totals["requested_amount"],
+        "pending_amount": totals["available_amount"],
+        "available_amount": totals["available_amount"],
         "activities": activities,
         "rates": rates,
         "tier": tier,
@@ -1059,6 +1058,14 @@ async def create_support_ticket(request: Request, payload: SupportTicketRequest)
         "updated_at": now,
     }
     result = await support_tickets_collection.insert_one(record)
+    try:
+        await _database["notifications"].insert_one({
+            "user_id": "admin", "unique_id": "admin", "user_type": "admin", "title": "New Support Ticket",
+            "message": f"An officer opened ticket {record['ticket_id']}: {record['reason']}", "type": "support_ticket",
+            "ticket_id": record["ticket_id"], "read": False, "created_at": _now()})
+    except Exception as exc:
+        if logger:
+            logger.warning("Support ticket notification failed %s: %s", record["ticket_id"], exc)
     return JSONResponse({"success": True, "ticket_id": record["ticket_id"], "_id": str(result.inserted_id), "status": "open"})
 
 

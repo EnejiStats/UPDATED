@@ -143,7 +143,7 @@ def _dco_identifier(user: dict) -> str:
 
 def _authorize(user: dict, identifier: str) -> None:
     role = _text((user or {}).get("role")).lower()
-    if role in ("admin", "sub_admin", "supervisor"):
+    if role == "admin":      # match data is written only by the officer who records it, or an administrator
         return
     owned = {_text((user or {}).get(k)) for k in ("dco_id", "data_scout_id", "user_id", "_id", "id")} - {""}
     if role != "dco" or identifier not in owned:
@@ -482,7 +482,7 @@ async def _broadcast(doc: dict, lineups: Optional[Dict[str, dict]] = None) -> No
 # ── notifications ─────────────────────────────────────────────
 async def notify(user_id: str, user_type: str, title: str, message: str, kind: str, event_key: str,
                  extra: Optional[dict] = None) -> None:
-    """One notification per (recipient, event). Also pushed to the recipient's open dashboard."""
+    """One notification per (recipient, event). realtime.py delivers it to the recipient's open dashboard."""
     user_id = _text(user_id)
     if not user_id or notifications_collection is None:
         return
@@ -494,18 +494,10 @@ async def notify(user_id: str, user_type: str, title: str, message: str, kind: s
     if user_type in ("player", "club", "dco", "supervisor"):
         record[f"{user_type}_id"] = user_id
     try:
-        result = await notifications_collection.update_one(
+        await notifications_collection.update_one(
             {"_id": _stable_oid(f"{user_type}:{user_id}:{event_key}")}, {"$setOnInsert": record}, upsert=True)
     except Exception as exc:
         _warn("Notification %s for %s was not stored: %s", event_key, user_id, exc)
-        return
-    if result.upserted_id is not None and _ws_manager is not None:
-        try:
-            await _ws_manager.broadcast(json.dumps(_safe(
-                {"type": "notification", "title": title, "message": message, "kind": kind, **(extra or {})})),
-                f"user:{user_id}")
-        except Exception:
-            pass
 
 
 async def _requester_of(request_doc: dict, row: dict) -> Tuple[str, str]:
@@ -545,11 +537,15 @@ async def notify_assignment_decision(dco: dict, assignment_id: str, accepted: bo
             await notify(user_id, user_type, "Data Collection Officer Confirmed",
                          f"A data collection officer has accepted your stats tracking for {about}.",
                          "stats_request_dco_confirmed", key, extra)
+            await notify(_text(row.get("assigned_supervisor_id")), "supervisor", "Officer Accepted",
+                         f"{name} accepted the assignment for {about}.", "assignment_accepted", key, extra)
         else:
             why = f" Reason: {reason.strip()}" if _text(reason) else ""
             await notify("admin", "admin", "Assignment Declined",
                          f"{name} declined the assignment for {about}.{why} Please assign another officer.",
                          "assignment_declined", key, extra)
+            await notify(_text(row.get("assigned_supervisor_id")), "supervisor", "Officer Declined",
+                         f"{name} declined the assignment for {about}.{why}", "assignment_declined", key, extra)
     except Exception as exc:
         _warn("Assignment decision notification failed for %s: %s", assignment_id, exc)
 
@@ -731,6 +727,10 @@ async def _mark_in_progress(ctx: dict) -> None:
         for club_id in {facts["home_club_id"], facts["away_club_id"]} - {""}:
             await notify(club_id, "club", "Match Is Live", f"{fixture} has kicked off. Follow it live on Livescore.",
                          "match_live", f"match-live:{ctx['match_id']}", extra)
+        supervisor_id = _text(ctx["row"].get("assigned_supervisor_id") or ctx["request"].get("assigned_supervisor_id"))
+        await notify(supervisor_id, "supervisor", "Tracking Started",
+                     f"Live tracking of {fixture} has started.", "match_live", f"match-live:{ctx['match_id']}",
+                     {"match_id": ctx["match_id"]})
     except Exception as exc:
         _warn("Could not mark match %s as in progress: %s", ctx.get("match_id"), exc)
 
@@ -939,6 +939,10 @@ async def _finalise(record: dict, dco_id: str) -> None:
         await notify("admin", "admin", "Player Not Tracked",
                      f"{subject} was not tracked in {fixture}: {record.get('reason') or 'no reason given'}.",
                      "stats_not_tracked", f"not-tracked:{record.get('_id')}", extra)
+        if _text(record.get("supervisor_id")):
+            await notify(record["supervisor_id"], "supervisor", "Submission Awaiting Approval",
+                         f"A \"not tracked\" report for {subject} in {fixture} is waiting for your review.",
+                         "submission_pending", f"submission-pending:{record.get('_id')}", extra)
         return
 
     if tracking_type != "club":

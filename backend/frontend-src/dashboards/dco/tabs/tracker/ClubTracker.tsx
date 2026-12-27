@@ -78,6 +78,7 @@ export default function ClubTracker({ context, assignment, draft, onRefreshLineu
   const submitted = useRef(false);
   const dirtyDraft = useRef(false);
   const geo = useRef<Dict>({});
+  const [presence, setPresence] = useState('');
 
   const lineups = context.lineups;
   const names: Record<Side, string> = { home: context.match.home_team || assignment.homeTeam || 'Home', away: context.match.away_team || assignment.awayTeam || 'Away' };
@@ -92,6 +93,22 @@ export default function ClubTracker({ context, assignment, draft, onRefreshLineu
   useEffect(() => { if (restored && (restored.events.length || restored.clock.phase !== 'pre')) toast('Your saved match was restored.', 'info'); }, []);
   useEffect(() => { void readGps().then((fix) => { if (fix) geo.current = fix; }); }, []);
   useEffect(() => { setTrackerBusy(clock.started && !submitted.current); return () => setTrackerBusy(false); }, [clock.started, setTrackerBusy]);
+
+  // Venue presence: one fix a minute, so the supervisor can see the officer is at the ground.
+  useEffect(() => {
+    const ping = async () => {
+      const fix = await readGps();
+      if (!fix) { setPresence('Location is off — turn it on so your presence at the venue is recorded.'); return; }
+      geo.current = fix;
+      try {
+        const result = await trackerApi.presence(uid, { assignment_id: assignment.id, ...fix });
+        setPresence(result.inside ? `At ${result.venue_name} · ${Math.floor((result.on_site_s || 0) / 60)} min recorded` : `${result.distance_m} m from ${result.venue_name}`);
+      } catch (error) { setPresence(errorText(error, '')); }
+    };
+    void ping();
+    const timer = window.setInterval(() => { if (!document.hidden && !submitted.current) void ping(); }, 60000);
+    return () => window.clearInterval(timer);
+  }, [uid, assignment.id]);
 
   /* ── Publishing: local copy at once, live feed within a second, server draft every 20 s ── */
   const publish = useCallback(async () => {
@@ -268,6 +285,7 @@ export default function ClubTracker({ context, assignment, draft, onRefreshLineu
         </div>
         <div class="tk-head__side">
           <span class={`tk-sync tk-sync--${sync}`} role="status"><i class={`fas ${sync === 'offline' ? 'fa-triangle-exclamation' : sync === 'saving' ? 'fa-spinner fa-spin' : 'fa-tower-broadcast'}`} aria-hidden="true"></i> {sync === 'offline' ? 'Offline — saved on this device' : sync === 'saving' ? 'Publishing…' : sync === 'synced' ? 'Live on Livescore' : 'Not live yet'}</span>
+          {presence ? <span class="tk-sync"><i class="fas fa-location-dot" aria-hidden="true"></i> {presence}</span> : null}
           <span class={`badge ${synced === 2 ? 'badge-green' : synced ? 'badge-yellow' : 'badge-red'}`}><i class="fas fa-people-group" aria-hidden="true"></i> {synced === 2 ? 'Both lineups synced' : synced ? '1 of 2 lineups synced' : 'No lineup synced'}</span>
           <button type="button" class="btn btn-sm btn-outline" disabled={refreshing} onClick={onRefreshLineups}><i class={`fas fa-rotate ${refreshing ? 'fa-spin' : ''}`} aria-hidden="true"></i> Refresh lineups</button>
         </div>

@@ -140,6 +140,13 @@ body.modal-open { overflow: hidden; }
 .ad-core .sidebar-admin__email { margin-top: .35rem; color: rgba(255,255,255,.55); font-size: .7rem; overflow-wrap: anywhere; }
 .ad-core .header-queue { display: inline-flex; align-items: center; gap: .35rem; background: #ffd700; color: #1e293b; border: 0; border-radius: 999px; padding: 5px 11px; font-size: .75rem; font-weight: 800; }
 .ad-core .header-queue:hover { background: #ffe34d; }
+.ad-core .ad-notice-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .5rem; }
+.ad-core .ad-notice { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: .5rem; padding: .65rem .4rem; border-top: 1px solid var(--border); font-size: .82rem; }
+.ad-core .ad-notice > div { flex: 1; min-width: 220px; }
+.ad-core .ad-notice p { margin: .15rem 0; }
+.ad-core .ad-notice small { color: var(--text-light); }
+.ad-core .ad-notice > span { display: flex; gap: .35rem; }
+.ad-core .ad-notice--new { background: var(--primary-soft); border-radius: 8px; }
 .ad-core .sub-tabs.sub-tabs--wide { max-width: none; flex-wrap: nowrap; padding-bottom: 2px; }
 .ad-core .sub-tab-btn { display: inline-flex; align-items: center; gap: .35rem; }
 .ad-core .dirty-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; margin-left: .4rem; vertical-align: middle; }

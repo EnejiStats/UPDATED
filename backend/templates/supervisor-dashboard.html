@@ -1,9 +1,55 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EnejiStats — Supervisor Dashboard</title>
-<style>
-:root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#18263e;background:#f3f6fb}*{box-sizing:border-box}body{margin:0}.shell{min-height:100vh;display:grid;grid-template-columns:258px 1fr}.side{background:#101d32;color:#dce7f8;padding:22px 15px;display:flex;flex-direction:column;gap:20px}.brand{display:flex;align-items:center;gap:10px;padding:5px 8px 20px;border-bottom:1px solid #26354d}.brand-mark{width:36px;height:36px;border-radius:11px;background:#ffd34d;color:#12233c;display:grid;place-items:center;font-weight:900}.brand strong{font-size:15px;letter-spacing:.02em}.brand small{display:block;color:#93a7c4;font-size:10px;margin-top:2px}.nav-label{font-size:9px;font-weight:800;letter-spacing:.15em;text-transform:uppercase;color:#7f94b3;padding:0 10px;margin:5px 0}.nav{display:flex;flex-direction:column;gap:4px}.nav button{border:0;background:transparent;color:#b9c8dc;text-align:left;border-radius:9px;padding:10px 11px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;display:flex;gap:11px;align-items:center}.nav button:hover,.nav button.active{background:#203655;color:#fff}.nav button.active{box-shadow:inset 3px 0 #ffd34d}.nav .ico{width:18px;text-align:center;color:#91a9c9}.side-foot{margin-top:auto;border-top:1px solid #26354d;padding:14px 9px;color:#8fa2bd;font-size:11px}.main{min-width:0;display:flex;flex-direction:column}.topbar{height:68px;background:#fff;border-bottom:1px solid #e5ebf3;display:flex;align-items:center;justify-content:space-between;padding:0 25px;gap:12px}.topbar strong{font-size:14px}.user{display:flex;align-items:center;gap:10px;color:#5e6c81;font-size:12px}.avatar{width:32px;height:32px;border-radius:50%;background:#e7effa;color:#164b8d;display:grid;place-items:center;font-weight:800}.content{padding:0;flex:1;min-height:0}.content iframe{width:100%;height:calc(100vh - 68px);border:0;display:block;background:#f4f7fb}.menu{display:none;border:0;background:#edf3fa;border-radius:8px;padding:8px}.side-overlay{display:none}@media(max-width:850px){.shell{grid-template-columns:1fr}.side{position:fixed;z-index:10;inset:0 auto 0 0;width:258px;transform:translateX(-105%);transition:transform .2s}.side.open{transform:translateX(0)}.side-overlay.show{display:block;position:fixed;inset:0;background:#07162b80;z-index:9}.menu{display:block}.topbar{padding:0 15px}}
-</style><script src="https://unpkg.com/preact@10.26.4/dist/preact.umd.js"></script><script src="https://unpkg.com/preact@10.26.4/hooks/dist/hooks.umd.js"></script></head><body><div id="app"></div><script>
-const {h,render}=preact;const {useState,useEffect}=preactHooks;
-const NAV=[['WORKSPACE',[['overview','◫','Overview'],['matchday','⚽','Matchday Control'],['team','♙','DCO Team'],['monitoring','◉','Live Monitoring'],['assignments','▤','Assignments']]],['QUALITY & FINANCE',[['approvals','✓','Pending Approvals'],['history','◷','Submission History'],['earnings','₦','Earnings & Payouts']]],['ACCOUNT',[['communications','✉','Communications'],['subscription','◇','Subscription'],['profile','⚙','My Profile']]]];
-function App(){const [active,setActive]=useState('overview'),[open,setOpen]=useState(false),[me,setMe]=useState(null),[err,setErr]=useState('');useEffect(()=>{const onNav=e=>{if(e.data&&e.data.type==='sv-nav'&&NAV.flatMap(x=>x[1]).some(x=>x[0]===e.data.tab))setActive(e.data.tab)};window.addEventListener('message',onNav);return()=>window.removeEventListener('message',onNav)},[]);useEffect(()=>{fetch('/api/supervisor/session',{credentials:'include',cache:'no-store'}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.detail||'Please sign in to continue');const u=d.user||d.data?.user||d.data||d;const role=String(u.role||u.user_type||'').toLowerCase();if(role&&role!=='supervisor'&&role!=='admin')throw Error('Supervisor access is required');setMe(u)}).catch(e=>setErr(e.message))},[]);const title=NAV.flatMap(x=>x[1]).find(x=>x[0]===active)?.[2]||'Overview';return h('div',{class:'shell'},h('div',{class:`side-overlay ${open?'show':''}`,onClick:()=>setOpen(false)}),h('aside',{class:`side ${open?'open':''}`},h('div',{class:'brand'},h('div',{class:'brand-mark'},'E'),h('div',null,h('strong',null,'ENEJISTATS'),h('small',null,'SUPERVISOR PORTAL'))),...NAV.map(([group,items])=>h('div',null,h('div',{class:'nav-label'},group),h('nav',{class:'nav'},...items.map(([id,ico,label])=>h('button',{class:active===id?'active':'',onClick:()=>{setActive(id);setOpen(false)}},h('span',{class:'ico'},ico),label))))),h('div',{class:'side-foot'},'Live operational workspace · Nigeria / Africa')),h('main',{class:'main'},h('header',{class:'topbar'},h('div',{style:'display:flex;align-items:center;gap:12px'},h('button',{class:'menu',onClick:()=>setOpen(true)},'☰'),h('strong',null,title)),h('div',{class:'user'},h('div',{class:'avatar'},(me?.full_name||me?.name||'S').slice(0,1).toUpperCase()),h('span',null,me?.full_name||me?.name||'Supervisor'))),h('div',{class:'content'},err?h('div',{style:'padding:25px;color:#a82a20'},err):h('iframe',{key:active,src:`/static/supervisor-dashboard/tabs/supervisor-${active}.html?v=20261202-02`,title:title,allow:'clipboard-read; clipboard-write'}))));}
-render(h(App),document.getElementById('app'));
-</script></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Supervisor Dashboard | EnejiStats</title>
+  <meta name="description" content="EnejiStats Supervisor Dashboard — supervision, live monitoring and review" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#004aad" />
+  <link rel="icon" href="{{ bootstrap.brandLogo }}" />
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+  {#- Thin shell: everything below is resolved from static/dist/.vite/manifest.json by app/vite_assets.py #}
+  {%- for href in assets.styles %}
+  <link rel="stylesheet" href="{{ href }}" />
+  {%- endfor %}
+  {%- for href in assets.preloads %}
+  <link rel="modulepreload" href="{{ href }}" />
+  {%- endfor %}
+  <style>
+    /* First-paint loading shell — replaced by the dashboard as soon as it mounts. */
+    html, body { margin: 0; }
+    body { background: #f0f4f8; font-family: 'Inter', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    .boot { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #64748b; }
+    .boot__mark { display: flex; flex-direction: column; align-items: center; gap: 8px; opacity: .55; animation: boot-breathe 1.9s ease-in-out infinite; }
+    .boot__mark img { width: 84px; height: 84px; object-fit: contain; }
+    .boot__word { font-size: 1.35rem; font-weight: 900; letter-spacing: 3px; color: #1a4fa0; line-height: 1; }
+    .boot__word span { color: #f5b800; }
+    .boot__label { font-size: .85rem; font-weight: 600; }
+    @keyframes boot-breathe { 0%, 100% { opacity: .32; transform: scale(.97); } 50% { opacity: .78; transform: scale(1); } }
+    @media (prefers-reduced-motion: reduce) { .boot__mark { animation: none; opacity: .6; } }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="boot" role="status" aria-live="polite">
+      <div class="boot__mark" aria-hidden="true">
+        <img src="{{ bootstrap.brandLogo }}" alt="" width="84" height="84" />
+        <div class="boot__word">Eneji<span>Stats</span></div>
+      </div>
+      <div class="boot__label">Loading Supervisor Dashboard…</div>
+    </div>
+  </div>
+  <noscript>
+    <p style="text-align:center;padding:2rem;font-family:sans-serif;">The EnejiStats Supervisor Dashboard needs JavaScript. Please enable it and reload this page.</p>
+  </noscript>
+  <script>window.__ENEJI_BOOTSTRAP__ = {{ bootstrap | tojson }};</script>
+  {%- for src in assets.scripts %}
+  <script type="module" src="{{ src }}"></script>
+  {%- endfor %}
+</body>
+</html>

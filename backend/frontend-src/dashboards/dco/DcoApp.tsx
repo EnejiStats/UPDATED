@@ -9,7 +9,7 @@
  */
 import type { ComponentType } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { ApiError, authApi, isAuthError, redirectToLogin } from './api';
+import { ApiError, authApi, isAuthError, redirectToLogin, trackerApi } from './api';
 import BrandMark from './components/BrandMark';
 import EmptyState from './components/EmptyState';
 import EnejiLoader from './components/EnejiLoader';
@@ -33,6 +33,7 @@ const TAB_IDS = TABS.map((tab) => tab.id);
 /** Old addresses (?tab=stats, ?tab=dashboard) keep working. */
 const TAB_ALIASES: Record<string, TabId> = { dashboard: 'overview', stats: 'tracker', 'stats-tracker': 'tracker', tokens: 'finance' };
 const INACTIVITY_MS = 15 * 60 * 1000;
+const HEARTBEAT_MS = 30 * 1000;
 
 const tabFromUrl = (): TabId => {
   const value = new URLSearchParams(window.location.search).get('tab') || window.location.hash.replace(/^#/, '');
@@ -126,9 +127,10 @@ export default function DcoApp() {
 
   const logout = useCallback(async () => {
     if (trackerBusy.current && !window.confirm('A match is being tracked. Signing out stops the tracker (your saved draft is kept). Sign out anyway?')) return;
+    if (auth.uid) await trackerApi.stopHeartbeat(auth.uid).catch(() => undefined);
     try { await authApi.logout(); } catch { /* the session is cleared locally either way */ }
     redirectToLogin();
-  }, []);
+  }, [auth.uid]);
 
   // Sign out after 15 minutes without interaction — never in the middle of a tracked match.
   useEffect(() => {
@@ -150,6 +152,21 @@ export default function DcoApp() {
     window.addEventListener('beforeunload', onUnload);
     return () => window.removeEventListener('beforeunload', onUnload);
   }, []);
+
+  // Tells the supervisor this dashboard is open, and on which screen and match.
+  const openAssignment = session?.assignmentIds[0] ?? '';
+  useEffect(() => {
+    if (auth.state !== 'ready' || !auth.uid) return undefined;
+    const officer = auth.uid;
+    const beat = () => { trackerApi.heartbeat(officer, { screen: activeTab, assignment_id: openAssignment }).catch(() => undefined); };
+    beat();
+    const timer = window.setInterval(beat, HEARTBEAT_MS);
+    const onVisible = () => { if (!document.hidden) beat(); };
+    document.addEventListener('visibilitychange', onVisible);
+    const onLeave = () => { void fetch(`/api/dco/${encodeURIComponent(officer)}/liveness/heartbeat`, { method: 'DELETE', credentials: 'include', keepalive: true }).catch(() => undefined); };
+    window.addEventListener('pagehide', onLeave);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('pagehide', onLeave); };
+  }, [auth.state, auth.uid, activeTab, openAssignment]);
 
   /* ── Navigation ──────────────────────────────────────────── */
   const goTab = useCallback((tab: TabId, subTab?: string) => {

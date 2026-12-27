@@ -1,27 +1,27 @@
 {
-  "_ModalDrawer-CrbesZZ2.js": {
-    "file": "dashboards/dco/ModalDrawer-CrbesZZ2.js",
+  "_ModalDrawer-DWrQ5RXn.js": {
+    "file": "dashboards/dco/ModalDrawer-DWrQ5RXn.js",
     "name": "ModalDrawer",
     "imports": [
       "frontend-src/dashboards/dco/index.tsx"
     ]
   },
-  "_SubTabs-CNRXnqnU.js": {
-    "file": "dashboards/dco/SubTabs-CNRXnqnU.js",
+  "_SubTabs-DVfSprOS.js": {
+    "file": "dashboards/dco/SubTabs-DVfSprOS.js",
     "name": "SubTabs",
     "imports": [
       "frontend-src/dashboards/dco/index.tsx"
     ]
   },
-  "_useLoad-CgJAeqmX.js": {
-    "file": "dashboards/dco/useLoad-CgJAeqmX.js",
+  "_useLoad-Bijyzwlp.js": {
+    "file": "dashboards/dco/useLoad-Bijyzwlp.js",
     "name": "useLoad",
     "imports": [
       "frontend-src/dashboards/dco/index.tsx"
     ]
   },
   "frontend-src/dashboards/dco/index.tsx": {
-    "file": "dashboards/dco/dco-CgHqn-Ux.js",
+    "file": "dashboards/dco/dco-9w3nZlRi.js",
     "name": "dco",
     "src": "frontend-src/dashboards/dco/index.tsx",
     "isEntry": true,
@@ -39,30 +39,30 @@
     ]
   },
   "frontend-src/dashboards/dco/tabs/AssignmentsTab.tsx": {
-    "file": "dashboards/dco/AssignmentsTab-B0prrXyl.js",
+    "file": "dashboards/dco/AssignmentsTab-BRS92LiJ.js",
     "name": "AssignmentsTab",
     "src": "frontend-src/dashboards/dco/tabs/AssignmentsTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/dco/index.tsx",
-      "_ModalDrawer-CrbesZZ2.js",
-      "_useLoad-CgJAeqmX.js"
+      "_ModalDrawer-DWrQ5RXn.js",
+      "_useLoad-Bijyzwlp.js"
     ]
   },
   "frontend-src/dashboards/dco/tabs/FinanceTab.tsx": {
-    "file": "dashboards/dco/FinanceTab-8xc7Wpwq.js",
+    "file": "dashboards/dco/FinanceTab-C_Rz7mOZ.js",
     "name": "FinanceTab",
     "src": "frontend-src/dashboards/dco/tabs/FinanceTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/dco/index.tsx",
-      "_ModalDrawer-CrbesZZ2.js",
-      "_SubTabs-CNRXnqnU.js",
-      "_useLoad-CgJAeqmX.js"
+      "_ModalDrawer-DWrQ5RXn.js",
+      "_SubTabs-DVfSprOS.js",
+      "_useLoad-Bijyzwlp.js"
     ]
   },
   "frontend-src/dashboards/dco/tabs/NotificationsTab.tsx": {
-    "file": "dashboards/dco/NotificationsTab-BIzGoDjH.js",
+    "file": "dashboards/dco/NotificationsTab-mFJDUcxV.js",
     "name": "NotificationsTab",
     "src": "frontend-src/dashboards/dco/tabs/NotificationsTab.tsx",
     "isDynamicEntry": true,
@@ -71,48 +71,48 @@
     ]
   },
   "frontend-src/dashboards/dco/tabs/OverviewTab.tsx": {
-    "file": "dashboards/dco/OverviewTab-BwL4YpnD.js",
+    "file": "dashboards/dco/OverviewTab-BMvuKnMB.js",
     "name": "OverviewTab",
     "src": "frontend-src/dashboards/dco/tabs/OverviewTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/dco/index.tsx",
-      "_ModalDrawer-CrbesZZ2.js",
-      "_useLoad-CgJAeqmX.js"
+      "_ModalDrawer-DWrQ5RXn.js",
+      "_useLoad-Bijyzwlp.js"
     ]
   },
   "frontend-src/dashboards/dco/tabs/RegistrationTab.tsx": {
-    "file": "dashboards/dco/RegistrationTab-CZ7J2dpH.js",
+    "file": "dashboards/dco/RegistrationTab-BCFKNJyU.js",
     "name": "RegistrationTab",
     "src": "frontend-src/dashboards/dco/tabs/RegistrationTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/dco/index.tsx",
-      "_SubTabs-CNRXnqnU.js",
-      "_useLoad-CgJAeqmX.js"
+      "_SubTabs-DVfSprOS.js",
+      "_useLoad-Bijyzwlp.js"
     ],
     "css": [
       "dashboards/dco/RegistrationTab-CnSBt3ZW.css"
     ]
   },
   "frontend-src/dashboards/dco/tabs/SupportTab.tsx": {
-    "file": "dashboards/dco/SupportTab-Dd-0Xgwc.js",
+    "file": "dashboards/dco/SupportTab-BG9nEPAC.js",
     "name": "SupportTab",
     "src": "frontend-src/dashboards/dco/tabs/SupportTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/dco/index.tsx",
-      "_useLoad-CgJAeqmX.js"
+      "_useLoad-Bijyzwlp.js"
     ]
   },
   "frontend-src/dashboards/dco/tabs/TrackerTab.tsx": {
-    "file": "dashboards/dco/TrackerTab-CUpE9G9f.js",
+    "file": "dashboards/dco/TrackerTab-afXQAdsL.js",
     "name": "TrackerTab",
     "src": "frontend-src/dashboards/dco/tabs/TrackerTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/dco/index.tsx",
-      "_ModalDrawer-CrbesZZ2.js"
+      "_ModalDrawer-DWrQ5RXn.js"
     ],
     "css": [
       "dashboards/dco/TrackerTab-BCXSVF9j.css"

@@ -1010,8 +1010,9 @@ async def user_message(uid: str, request: Request):
     email = doc.get("email", "")
     name  = _display_name(doc)
 
+    identity = str(doc.get((ROLE_COLLECTION_MAP or {}).get(role, (None, ""))[1] or "") or uid)
     await notifications_collection.insert_one({
-        "unique_id":  uid, "user_type": role,
+        **_notification_identity(identity, role),
         "title":      subject, "message": content,
         "type":       "admin_message", "sent_by": admin_id,
         "read":       False, "created_at": _now(),
@@ -2470,6 +2471,10 @@ async def change_dco_tier(scout_id: str, request: Request):
         {"$set": {"tier": new_tier, "tier_updated_by": admin_id, "tier_updated_at": _now(), "updated_at": _now()}},
     )
     _log(admin_id, "admin", "tier_changed", f"Changed tier for {scout_id}: {current_tier} → {new_tier}")
+    if new_tier != current_tier and id_field == "dco_id":
+        await _send_notification(scout_id, "dco", "Your Tier Changed",
+                                 f"You are now a Tier {new_tier} officer. Your pay rates follow the new tier.",
+                                 "tier_changed")
     return JSONResponse({"success": True, "tier": new_tier, "message": f"Tier updated to {new_tier}"})
 
 
@@ -2641,6 +2646,43 @@ async def support_ticket_detail(ticket_id: str, request: Request):
     return JSONResponse({"ticket": out, **out, "messages": msgs})
 
 
+def _admin_notification_query(admin: dict) -> dict:
+    """Notices addressed to "admin" (the whole team) or to this administrator."""
+    ids = {"admin"} | {str(admin.get(k)) for k in ("admin_id", "_id", "user_id") if admin.get(k)}
+    return {"$or": [{"user_id": {"$in": list(ids)}}, {"unique_id": {"$in": list(ids)}}]}
+
+
+@router.get("/api/admin/notifications")
+async def admin_notifications(request: Request, limit: int = 60):
+    admin = await _require_admin(request)
+    query = _admin_notification_query(admin)
+    rows = await notifications_collection.find(query).sort("created_at", -1).limit(max(1, min(limit, 200))).to_list(200)
+    unread = await notifications_collection.count_documents({"$and": [query, {"read": {"$ne": True}}]})
+    return JSONResponse({"notifications": _ss(rows), "unread": unread, "me": "admin"})
+
+
+@router.patch("/api/admin/notifications/read-all")
+async def admin_notifications_read_all(request: Request):
+    admin = await _require_admin(request)
+    result = await notifications_collection.update_many(
+        {"$and": [_admin_notification_query(admin), {"read": {"$ne": True}}]},
+        {"$set": {"read": True, "read_at": _now_utc()}})
+    return JSONResponse({"success": True, "updated": result.modified_count})
+
+
+@router.patch("/api/admin/notifications/{notif_id}/read")
+async def admin_notification_read(notif_id: str, request: Request):
+    admin = await _require_admin(request)
+    if not ObjectId.is_valid(notif_id):
+        raise HTTPException(404, "Notification not found")
+    result = await notifications_collection.update_one(
+        {"$and": [{"_id": ObjectId(notif_id)}, _admin_notification_query(admin)]},
+        {"$set": {"read": True, "read_at": _now_utc()}})
+    if not result.matched_count:
+        raise HTTPException(404, "Notification not found")
+    return JSONResponse({"success": True})
+
+
 @router.post("/api/admin/support/tickets/{ticket_id}/reply")
 async def support_ticket_reply(ticket_id: str, request: Request):
     admin = await _require_admin(request)
@@ -2677,7 +2719,7 @@ async def support_ticket_reply(ticket_id: str, request: Request):
             f"<p style='color:#e2e8f0;white-space:pre-wrap'>{message}</p>"
         )
         await _send_bg(email, subj, message, _html_email(subj, inner))
-    owner_id = str(doc.get("user_id") or doc.get("unique_id") or "")
+    owner_id = str(doc.get("owner_unique_id") or doc.get("unique_id") or doc.get("user_id") or "")
     if owner_id:
         await _send_notification(owner_id, doc.get("user_role") or doc.get("role") or doc.get("user_type") or "",
                                  "Support Reply", f"Support replied to your ticket \"{doc.get('subject') or ticket_id}\": {message[:240]}",
@@ -2806,6 +2848,9 @@ async def admin_approve_payout(
     col, filter_q, doc, role_hint = await _find_payout_record(payout_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Payout request not found")
+    if str(doc.get("status") or "pending").lower() not in ("pending", "processing"):
+        raise HTTPException(status_code=409, detail=f"This payout is already {doc.get('status')}")
+    filter_q = {"_id": doc["_id"], "status": doc.get("status")}
 
     tx_ref = (
         body.transaction_ref
@@ -2860,6 +2905,9 @@ async def admin_reject_payout(
     col, filter_q, doc, role_hint = await _find_payout_record(payout_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Payout request not found")
+    if str(doc.get("status") or "pending").lower() not in ("pending", "processing"):
+        raise HTTPException(status_code=409, detail=f"This payout is already {doc.get('status')}")
+    filter_q = {"_id": doc["_id"], "status": doc.get("status")}
 
     result = await col.update_one(
         filter_q,
@@ -3689,13 +3737,15 @@ async def admin_create_assignment(
     return await _create_assignment(body, request)
 
 
-async def _create_assignment(body: AssignmentBody, request: Request, notify: bool = True):
+async def _create_assignment(body: AssignmentBody, request: Request, notify: bool = True,
+                             actor: Optional[dict] = None):
     """
     Manually create a scout / DCO assignment.
     Fallback used by the frontend when the /stats-requests/{id}/assign
-    endpoint is unavailable.
+    endpoint is unavailable. ``actor`` is set when a supervisor dispatches through
+    the same rules (supervisor_ops.assign has already checked who they are).
     """
-    admin = await _require_admin(request)
+    admin = actor or await _require_admin(request)
     admin_id = admin.get("admin_id") or str(admin.get("_id", ""))
 
     asgn_col = _require_collection(dco_assignments_collection, "dco_assignments_collection")
@@ -4058,6 +4108,14 @@ async def _create_assignment(body: AssignmentBody, request: Request, notify: boo
                 "supervisor_id not propagated.",
                 body.assigned_dco_id,
             )
+
+    if body.assigned_dco_id and body.assigned_supervisor_id and not actor:
+        fixture = f"{assignment_doc.get('home_team') or 'Home'} vs {assignment_doc.get('away_team') or 'Away'}"
+        await _send_notification(
+            body.assigned_supervisor_id, "supervisor", "Officer Assigned Under You",
+            f"A data collection officer was assigned to "
+            f"{(assignment_doc.get('player_name') + ' · ') if assignment_doc.get('player_name') else ''}{fixture}.",
+            "stats_request_assigned", {"match_id": assignment_doc.get("match_id") or ""})
 
     if assignee_id and notify:
         await _send_notification(

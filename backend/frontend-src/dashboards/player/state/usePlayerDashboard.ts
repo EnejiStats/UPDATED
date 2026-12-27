@@ -171,6 +171,28 @@ export function usePlayerDashboard(uid: string | null): DashboardStore {
     };
   }, [uid, reload]);
 
+  // Server push: a new alert appears at once, and what it is about is reloaded with it.
+  useEffect(() => {
+    if (!uid || status !== 'ready') return undefined;
+    let socket: WebSocket | null = null;
+    let retry = 0;
+    let closed = false;
+    const connect = () => {
+      const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      socket = new WebSocket(`${scheme}://${window.location.host}/ws/member/${encodeURIComponent(uid)}`);
+      socket.onmessage = (event) => {
+        try {
+          const message = JSON.parse(String(event.data));
+          if (message.type === 'ping') socket?.send('ping');
+          if (message.type === 'notification') void reload(POLL_SCOPES);
+        } catch { /* not a JSON frame */ }
+      };
+      socket.onclose = () => { if (!closed) retry = window.setTimeout(connect, 15000); };
+    };
+    connect();
+    return () => { closed = true; window.clearTimeout(retry); socket?.close(); };
+  }, [uid, status, reload]);
+
   // Visibility-aware polling: paused while the tab is hidden, immediate on return.
   useEffect(() => {
     if (!uid || status !== 'ready') return undefined;

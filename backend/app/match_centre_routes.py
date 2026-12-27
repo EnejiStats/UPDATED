@@ -1171,6 +1171,16 @@ async def _apply_status_effects(match: dict, status: str, rescheduled: bool) -> 
             {"$set": {"status": "resubmission_required", "updated_at": _now_utc()}})
     if stats_requests_collection is None or not (rescheduled or status in {"postponed", "cancelled"}):
         return {}
+    if dco_assignments_collection is not None:
+        word = "Rescheduled" if rescheduled else status.title()
+        for row in await dco_assignments_collection.find(
+                {"match_id": mid, "status": {"$nin": list(_CLOSED_REQUEST)}}).limit(500).to_list(500):
+            for user_id, user_type in ((_dco_of(row), "dco"), (_text(row.get("assigned_supervisor_id")), "supervisor")):
+                if user_id:
+                    await _send_notification_once(
+                        user_id, user_type, f"Match {word}",
+                        f"{_team_of(match, 'home')} vs {_team_of(match, 'away')} was {word.lower()}.",
+                        "match_status_changed", f"match-status:{mid}:{revision}:{user_id}")
     rows = await stats_requests_collection.find({"match_id": mid}).limit(500).to_list(500)
     for row in rows:
         if _stats_status(row.get("status")) in {"completed", "finished", "played", "rejected", "declined", "closed"}:

@@ -1,0 +1,139 @@
+{
+  "_ConfirmDialog-DXa2BTJf.js": {
+    "file": "dashboards/supervisor/ConfirmDialog-DXa2BTJf.js",
+    "name": "ConfirmDialog",
+    "imports": [
+      "frontend-src/dashboards/supervisor/index.tsx"
+    ]
+  },
+  "_DataTable-BprWSdxj.js": {
+    "file": "dashboards/supervisor/DataTable-BprWSdxj.js",
+    "name": "DataTable",
+    "imports": [
+      "frontend-src/dashboards/supervisor/index.tsx"
+    ]
+  },
+  "_SubTabs-EZifyWJ4.js": {
+    "file": "dashboards/supervisor/SubTabs-EZifyWJ4.js",
+    "name": "SubTabs",
+    "imports": [
+      "frontend-src/dashboards/supervisor/index.tsx"
+    ]
+  },
+  "_useLoad-Dy1BAoMj.js": {
+    "file": "dashboards/supervisor/useLoad-Dy1BAoMj.js",
+    "name": "useLoad",
+    "imports": [
+      "frontend-src/dashboards/supervisor/index.tsx"
+    ]
+  },
+  "frontend-src/dashboards/supervisor/index.tsx": {
+    "file": "dashboards/supervisor/supervisor-B6Cs5Qq0.js",
+    "name": "supervisor",
+    "src": "frontend-src/dashboards/supervisor/index.tsx",
+    "isEntry": true,
+    "dynamicImports": [
+      "frontend-src/dashboards/supervisor/tabs/OverviewTab.tsx",
+      "frontend-src/dashboards/supervisor/tabs/LiveTab.tsx",
+      "frontend-src/dashboards/supervisor/tabs/MatchesTab.tsx",
+      "frontend-src/dashboards/supervisor/tabs/TeamTab.tsx",
+      "frontend-src/dashboards/supervisor/tabs/ReviewTab.tsx",
+      "frontend-src/dashboards/supervisor/tabs/EarningsTab.tsx",
+      "frontend-src/dashboards/supervisor/tabs/MessagesTab.tsx",
+      "frontend-src/dashboards/supervisor/tabs/AccountTab.tsx"
+    ],
+    "css": [
+      "dashboards/supervisor/supervisor-lAEPcmj1.css"
+    ]
+  },
+  "frontend-src/dashboards/supervisor/tabs/AccountTab.tsx": {
+    "file": "dashboards/supervisor/AccountTab-DyOwRPqS.js",
+    "name": "AccountTab",
+    "src": "frontend-src/dashboards/supervisor/tabs/AccountTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/supervisor/index.tsx",
+      "_useLoad-Dy1BAoMj.js",
+      "_SubTabs-EZifyWJ4.js"
+    ]
+  },
+  "frontend-src/dashboards/supervisor/tabs/EarningsTab.tsx": {
+    "file": "dashboards/supervisor/EarningsTab-BRoUYn46.js",
+    "name": "EarningsTab",
+    "src": "frontend-src/dashboards/supervisor/tabs/EarningsTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/supervisor/index.tsx",
+      "_DataTable-BprWSdxj.js",
+      "_useLoad-Dy1BAoMj.js"
+    ]
+  },
+  "frontend-src/dashboards/supervisor/tabs/LiveTab.tsx": {
+    "file": "dashboards/supervisor/LiveTab-tkforN3H.js",
+    "name": "LiveTab",
+    "src": "frontend-src/dashboards/supervisor/tabs/LiveTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/supervisor/index.tsx",
+      "_useLoad-Dy1BAoMj.js",
+      "_SubTabs-EZifyWJ4.js"
+    ]
+  },
+  "frontend-src/dashboards/supervisor/tabs/MatchesTab.tsx": {
+    "file": "dashboards/supervisor/MatchesTab-COUEzYm4.js",
+    "name": "MatchesTab",
+    "src": "frontend-src/dashboards/supervisor/tabs/MatchesTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/supervisor/index.tsx",
+      "_ConfirmDialog-DXa2BTJf.js",
+      "_useLoad-Dy1BAoMj.js",
+      "_SubTabs-EZifyWJ4.js",
+      "_DataTable-BprWSdxj.js"
+    ]
+  },
+  "frontend-src/dashboards/supervisor/tabs/MessagesTab.tsx": {
+    "file": "dashboards/supervisor/MessagesTab-BmW_9mN5.js",
+    "name": "MessagesTab",
+    "src": "frontend-src/dashboards/supervisor/tabs/MessagesTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/supervisor/index.tsx",
+      "_useLoad-Dy1BAoMj.js",
+      "_SubTabs-EZifyWJ4.js"
+    ]
+  },
+  "frontend-src/dashboards/supervisor/tabs/OverviewTab.tsx": {
+    "file": "dashboards/supervisor/OverviewTab-d1mGE3tZ.js",
+    "name": "OverviewTab",
+    "src": "frontend-src/dashboards/supervisor/tabs/OverviewTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/supervisor/index.tsx",
+      "_useLoad-Dy1BAoMj.js"
+    ]
+  },
+  "frontend-src/dashboards/supervisor/tabs/ReviewTab.tsx": {
+    "file": "dashboards/supervisor/ReviewTab-CWKCG2YL.js",
+    "name": "ReviewTab",
+    "src": "frontend-src/dashboards/supervisor/tabs/ReviewTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/supervisor/index.tsx",
+      "_ConfirmDialog-DXa2BTJf.js",
+      "_useLoad-Dy1BAoMj.js",
+      "_SubTabs-EZifyWJ4.js"
+    ]
+  },
+  "frontend-src/dashboards/supervisor/tabs/TeamTab.tsx": {
+    "file": "dashboards/supervisor/TeamTab-CkAuLfT5.js",
+    "name": "TeamTab",
+    "src": "frontend-src/dashboards/supervisor/tabs/TeamTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/supervisor/index.tsx",
+      "_ConfirmDialog-DXa2BTJf.js",
+      "_useLoad-Dy1BAoMj.js"
+    ]
+  }
+}

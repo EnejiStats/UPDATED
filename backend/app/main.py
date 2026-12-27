@@ -2575,7 +2575,13 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(auto_ping_task())
 
     logger.info("Application startup complete")
+
+    # Live updates for the dashboards (watches the database, pushes over /ws/member).
+    import realtime
+    realtime.setup(globals())
+    realtime.start()
     yield
+    await realtime.stop()
     logger.info("Shutting down Enejistats API...")
     seed_task = getattr(app.state, "demo_seed_task", None)
     if seed_task is not None and not seed_task.done():
@@ -2894,21 +2900,42 @@ class ConnectionManager:
 
 ws_manager = ConnectionManager()
 
+
+async def _may_listen(payload: dict, user_id: str) -> bool:
+    try:
+        role = normalize_role(payload.get("role"))
+        collection = role_collection(role)
+        id_field = ROLE_COLLECTION_MAP[role][1]
+    except (ValueError, TypeError, KeyError):
+        return False
+    if role == "admin" and user_id == "admin":
+        return True
+    reference = str(payload.get("sub") or "")
+    canonical = str(payload.get("user_id") or payload.get("unique_id") or "")
+    clauses: List[dict] = [{id_field: canonical}, {"user_id": canonical}]
+    if ObjectId.is_valid(reference):
+        clauses.append({"_id": ObjectId(reference)})
+    account = await collection.find_one({"$or": clauses})
+    if not account or account.get("is_active") is False:
+        return False
+    return user_id in {str(account.get(k)) for k in (id_field, "user_id", "unique_id", "_id") if account.get(k)}
+
 # ============================================================
 # WEBSOCKET ENDPOINT — real-time notifications for all roles
 # ============================================================
 
 @app.websocket("/ws/member/{user_id}")
 async def websocket_member(websocket: WebSocket, user_id: str, token: str = ""):
-    """Real-time notification channel.
-    Accepts any authenticated user (player, club, scout, agent, dco, supervisor, co, cc).
-    Rejects with code 4001/4003 if token is missing or invalid.
+    """Real-time channel for every dashboard: notifications and "reload this" signals (realtime.py).
+    Signed in by the auth cookie or ?token=. Rejects with 4001/4003; an account can only
+    listen on its own identifiers ("admin" is the administrators' shared channel).
     """
+    token = token or websocket.cookies.get("auth_token") or ""
     if not token:
         await websocket.close(code=4001, reason="Authentication token required")
         return
     payload = verify_token(token)
-    if not payload:
+    if not payload or not await _may_listen(payload, user_id):
         await websocket.close(code=4003, reason="Invalid or expired token")
         return
 
@@ -3682,7 +3709,7 @@ async def dco_dashboard(request: Request):
 @app.get("/supervisor-dashboard", response_class=HTMLResponse)
 @app.get("/supervisor-dashboard.html", response_class=HTMLResponse)
 async def supervisor_dashboard(request: Request):
-    return serve_html("supervisor-dashboard.html")
+    return serve_dashboard_shell("supervisor")
 
 
 # ------------------------------------------------------------
@@ -3734,129 +3761,21 @@ from fastapi.responses import FileResponse as _ClubDashboardFileResponse
 
 
 # ============================================================
-# ENEJISTATS SUPERVISOR DASHBOARD — MODULAR STATIC FILE SERVING
+# Old supervisor tab addresses (the dashboard used iframes) open the matching section.
 # ============================================================
-#
-# Dashboard shell:
-#   /supervisor-dashboard
-#   /supervisor-dashboard.html
-#
-# Shell file:
-#   backend/templates/supervisor-dashboard.html
-#
-# External tab documents:
-#   backend/static/supervisor-dashboard/tabs/
-#
-# ============================================================
-
-_SUPERVISOR_DASHBOARD_BACKEND_DIR = (
-    _ClubDashboardPath(__file__).resolve().parents[1]
-)
-
-_SUPERVISOR_DASHBOARD_TEMPLATE_DIR = (
-    _SUPERVISOR_DASHBOARD_BACKEND_DIR / "templates"
-)
-
-_SUPERVISOR_DASHBOARD_TABS_DIR = (
-    _SUPERVISOR_DASHBOARD_BACKEND_DIR
-    / "static"
-    / "supervisor-dashboard"
-    / "tabs"
-)
-
-_SUPERVISOR_DASHBOARD_TAB_FILES = frozenset({
-    "supervisor-overview.html",
-    "supervisor-profile.html",
-    "supervisor-matchday.html",
-    "supervisor-team.html",
-    "supervisor-monitoring.html",
-    "supervisor-assignments.html",
-    "supervisor-approvals.html",
-    "supervisor-history.html",
-    "supervisor-earnings.html",
-    "supervisor-communications.html",
-    "supervisor-subscription.html",
-})
+_SUPERVISOR_LEGACY_TABS = {
+    "overview": "overview", "matchday": "matches", "matchday-control": "matches", "assignments": "matches",
+    "sup-assignments": "matches", "monitoring": "live", "live-monitoring": "live", "team": "team", "my-dcos": "team",
+    "approvals": "review", "pending-approvals": "review", "history": "review", "submissions-history": "review",
+    "earnings": "earnings", "sup-payout": "earnings", "communications": "messages", "notifications": "messages",
+    "support": "messages", "profile": "account", "settings": "account", "subscription": "account",
+}
 
 
-# ------------------------------------------------------------
-# SUPERVISOR DASHBOARD SHELL
-# Both URL patterns serve the same template.
-# ------------------------------------------------------------
-
-@app.get("/supervisor-dashboard", include_in_schema=False)
-@app.get("/supervisor-dashboard.html", include_in_schema=False)
-async def serve_supervisor_dashboard():
-    """Serve the Supervisor Dashboard shell."""
-
-    shell_path = (
-        _SUPERVISOR_DASHBOARD_TEMPLATE_DIR
-        / "supervisor-dashboard.html"
-    )
-
-    if not shell_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Supervisor Dashboard shell not found",
-        )
-
-    return _ClubDashboardFileResponse(
-        path=shell_path,
-        media_type="text/html; charset=utf-8",
-        headers={
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Pragma": "no-cache",
-            "Expires": "0",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
-
-
-# ------------------------------------------------------------
-# SUPERVISOR DASHBOARD EXTERNAL TAB DOCUMENTS
-# Only explicitly allow-listed filenames are served.
-# ------------------------------------------------------------
-
-@app.get(
-    "/static/supervisor-dashboard/tabs/{tab_filename}",
-    include_in_schema=False,
-)
-async def serve_supervisor_dashboard_tab(tab_filename: str):
-    """Serve one allow-listed Supervisor Dashboard tab document."""
-
-    if tab_filename not in _SUPERVISOR_DASHBOARD_TAB_FILES:
-        raise HTTPException(
-            status_code=404,
-            detail="Supervisor Dashboard tab not found",
-        )
-
-    tab_path = (
-        _SUPERVISOR_DASHBOARD_TABS_DIR / tab_filename
-    )
-
-    if not tab_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Supervisor Dashboard tab file missing",
-        )
-
-    return _ClubDashboardFileResponse(
-        path=tab_path,
-        media_type="text/html; charset=utf-8",
-        headers={
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Pragma": "no-cache",
-            "Expires": "0",
-            "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "SAMEORIGIN",
-            "Content-Security-Policy": "frame-ancestors 'self'",
-        },
-    )
-
-
-# ============================================================
-# END ENEJISTATS SUPERVISOR DASHBOARD STATIC SERVING
-# ============================================================
+@app.get("/static/supervisor-dashboard/tabs/{tab_filename}", include_in_schema=False)
+async def supervisor_legacy_tab(tab_filename: str):
+    name = tab_filename.removeprefix("supervisor-").removesuffix(".html")
+    return RedirectResponse(f"/supervisor-dashboard?tab={_SUPERVISOR_LEGACY_TABS.get(name, 'overview')}", status_code=302)
 
 
 # ============================================================

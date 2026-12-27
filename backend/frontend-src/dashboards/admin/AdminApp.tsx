@@ -16,6 +16,7 @@ import EnejiLoader from './components/EnejiLoader';
 import { ToastContainer, useToast } from './components/Toast';
 import { human, initials, personName } from './lib/format';
 import { AdminContext, useWorkQueue, type AdminContextValue } from './state/useAdmin';
+import { useAdminSocket, useNotifications } from './state/useNotifications';
 import type { AdminUser, TabId, WorkQueue } from './types';
 
 interface TabDef { id: TabId; label: string; icon: string; load: () => Promise<{ default: ComponentType<any> }>; count?: (queue: WorkQueue) => number; }
@@ -85,6 +86,8 @@ export default function AdminApp() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const { queue, refreshQueue } = useWorkQueue(auth.state === 'ready');
+  const { unread } = useNotifications(auth.state === 'ready');
+  useAdminSocket(auth.state === 'ready');
 
   /* ── Session ─────────────────────────────────────────────── */
   useEffect(() => {
@@ -191,9 +194,12 @@ export default function AdminApp() {
           <div class="header-right">
             {waiting > 0 ? (
               <button type="button" class="header-queue" onClick={() => goTab('overview')} title="Items waiting for review">
-                <i class="fas fa-bell" aria-hidden="true"></i> <span>{waiting}</span><span class="sr-only"> items waiting for review</span>
+                <i class="fas fa-inbox" aria-hidden="true"></i> <span>{waiting}</span><span class="sr-only"> items waiting for review</span>
               </button>
             ) : null}
+            <button type="button" class="header-queue" onClick={() => goTab('messages', 'notifications')} title="Notifications" aria-label={unread ? `${unread} unread notifications` : 'Notifications'}>
+              <i class="fas fa-bell" aria-hidden="true"></i>{unread ? <span aria-hidden="true"> {unread}</span> : null}
+            </button>
             <button type="button" class="header-logout" onClick={() => { void logout(); }}><i class="fas fa-sign-out-alt" aria-hidden="true"></i> Logout</button>
           </div>
         </header>

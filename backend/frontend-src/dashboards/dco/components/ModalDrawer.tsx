@@ -63,7 +63,7 @@ export default function ModalDrawer({ title, onClose, children, width = 560, flu
   }, []);
 
   return (
-    <div class="modal-overlay" data-order={order} style={`z-index:${1000 + order};`} onMouseDown={(event) => { if (dismissOnBackdrop && event.target === event.currentTarget) onClose(); }}>
+    <div class="modal-overlay" data-order={order} style={`z-index:${2000 + order};`} onMouseDown={(event) => { if (dismissOnBackdrop && event.target === event.currentTarget) onClose(); }}>
       <div class="modal-box" ref={boxRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} style={`max-width:${width}px;`}>
         <div class="modal-header">
           <h3 id={titleId}>{title}</h3>

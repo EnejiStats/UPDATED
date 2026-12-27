@@ -6347,6 +6347,8 @@ async def open_support_ticket(request: Request, body: SupportTicketBody):
             "club_id":     current_user.get("club_id") or current_user.get("user_id"),
             "user_id":     current_user.get("_id") or current_user.get("user_id"),
             "user_type":   current_user.get("role", "club"),
+            # The id this account's dashboard reads notifications under, so support replies arrive.
+            "owner_unique_id": current_user.get(f"{current_user.get('role')}_id") or current_user.get("unique_id"),
             "reason":      body.reason,
             "status":      "open",
             "created_at":  MongoSerializer.now_utc(),
@@ -6354,6 +6356,13 @@ async def open_support_ticket(request: Request, body: SupportTicketBody):
         }
 
         await support_tickets_collection.insert_one(doc)
+        try:
+            await notifications_collection.insert_one({
+                "user_id": "admin", "unique_id": "admin", "user_type": "admin", "title": "New Support Ticket",
+                "message": f"A {doc['user_type']} opened ticket {ticket_id}: {body.reason}", "type": "support_ticket",
+                "ticket_id": ticket_id, "read": False, "created_at": MongoSerializer.now_utc()})
+        except Exception as exc:
+            logger.warning("Support ticket notification failed %s: %s", ticket_id, exc)
         return MongoJSONResponse({"ok": True, "ticket_id": ticket_id})
     except HTTPException:
         raise

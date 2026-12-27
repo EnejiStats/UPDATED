@@ -93,6 +93,10 @@ export function useDcoStore(uid: string | null): DcoStore {
           const message = JSON.parse(String(event.data));
           if (message.type === 'ping') socket?.send('ping');
           if (message.type === 'notification') void reload(['notifications', 'assignments']);
+          if (message.type === 'sync' && Array.isArray(message.topics)) {
+            if (message.topics.includes('assignments')) void reload(['assignments']);
+            if (message.topics.includes('messages')) window.dispatchEvent(new CustomEvent('eneji:supervisor-message'));
+          }
         } catch { /* not a JSON frame */ }
       };
       socket.onclose = () => { if (!closed) retry = window.setTimeout(connect, 15000); };

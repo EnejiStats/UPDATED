@@ -79,6 +79,12 @@ async def fixture_of(row: dict, *, requests, matches) -> dict:
         for key in ("match_date", "match_time", "match_timezone", "venue_id", "venue_name"):
             if match.get(key) not in (None, ""):
                 merged[key] = match[key]
+        if merged.get("home_club_id") in (None, "") and match.get("home_club_id"):
+            merged["home_club_id"] = match["home_club_id"]
+        # Coordinates entered with the fixture in the Match Centre: the last fallback for the geofence.
+        for target, key in (("venue_gps_lat", "gps_lat"), ("venue_gps_lng", "gps_lng")):
+            if merged.get(target) in (None, "") and match.get(key) not in (None, ""):
+                merged[target] = match[key]
     return merged
 
 

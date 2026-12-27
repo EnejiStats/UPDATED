@@ -181,7 +181,7 @@ export const trackerApi = {
   submit: (id: string, payload: Dict, submissionId: string) => apiCall<Dict>(`${dco(id)}/widget/submit`, { ...jsonBody('POST', payload), headers: { 'X-Widget-Submission-Id': submissionId }, timeoutMs: 45000 }),
   live: (id: string, payload: Dict) => apiCall<Dict>(`${dco(id)}/widget/live`, { ...jsonBody('POST', payload), timeoutMs: 10000 }),
   presence: (id: string, payload: Dict) => apiCall<Dict>(`${dco(id)}/presence`, jsonBody('POST', payload)),
-  heartbeat: (id: string) => apiCall<Dict>(`${dco(id)}/liveness/heartbeat`, { method: 'POST' }),
+  heartbeat: (id: string, data: { screen: string; assignment_id: string }) => apiCall<Dict>(`${dco(id)}/liveness/heartbeat`, jsonBody('POST', data)),
   stopHeartbeat: (id: string) => apiCall<Dict>(`${dco(id)}/liveness/heartbeat`, { method: 'DELETE' }),
 };
 
@@ -225,6 +225,12 @@ export const notificationApi = {
 };
 
 /* ── Support (dco_dashboard_routes.py) ──────────────────────── */
+/** The officer's side of the conversation with their supervisor. */
+export const supervisorApi = {
+  chat: (signal?: AbortSignal) => apiCall<{ supervisor: { name: string; phone: string; email: string } | null; messages: { id: string; sender: string; message: string; created_at: string | null }[] }>('/dco/supervisor-chat', { signal }),
+  send: (message: string) => apiCall<Dict>('/dco/supervisor-chat', jsonBody('POST', { message })),
+};
+
 export const supportApi = {
   tickets: (signal?: AbortSignal) => apiCall<{ tickets: SupportTicket[] }>('/dco/support/tickets', { signal }),
   open: (reason: string, message: string) => apiCall<Dict>('/dco/support/tickets', jsonBody('POST', { reason, message, role: 'dco' })),

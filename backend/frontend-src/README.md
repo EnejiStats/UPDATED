@@ -39,6 +39,10 @@ backend/
       messages/                      support inbox, broadcasts
       settings/                      pricing editors, country multipliers, gateways, bank account, validation
     styles/dashboard.css admin.css   styles scoped to this dashboard (.ad-core)
+  frontend-src/dashboards/supervisor/ source of the Supervisor Dashboard (.sv-core)
+    state/useSupervisor.ts           /ws/member live connection, sync topics, polling fallback
+    tabs/                            Overview, Live, Matches, Team, Review, Earnings, Messages, Account
+  templates/supervisor-dashboard.html thin Jinja2 shell for the Supervisor Dashboard
   static/dist/                       build output: dashboards/<role>/ per dashboard + .vite/manifest.json
   templates/player-dashboard.html    thin Jinja2 shell; asset tags come from the manifest
   templates/club-dashboard.html      thin Jinja2 shell for the Club Dashboard

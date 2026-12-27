@@ -1,6 +1,6 @@
 /** Support — open a ticket with the EnejiStats team and continue the conversation. */
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { supportApi } from '../api';
+import { supervisorApi, supportApi } from '../api';
 import EmptyState from '../components/EmptyState';
 import EnejiLoader from '../components/EnejiLoader';
 import { errorText, formatDateTime, text, timeAgo } from '../lib/format';
@@ -66,6 +66,63 @@ function Conversation({ ticket, onBack }: { ticket: SupportTicket; onBack: () =>
   );
 }
 
+/** Messages between the officer and the supervisor who monitors their matches. */
+function SupervisorChat() {
+  const { toast } = useDco();
+  const chat = useLoad((signal) => supervisorApi.chat(signal), []);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const messages = chat.data?.messages ?? [];
+  const supervisor = chat.data?.supervisor;
+
+  useEffect(() => {
+    const reload = () => chat.reload();
+    window.addEventListener('eneji:supervisor-message', reload);
+    const timer = window.setInterval(() => { if (!document.hidden) chat.reload(); }, 30000);
+    return () => { window.removeEventListener('eneji:supervisor-message', reload); window.clearInterval(timer); };
+  }, []);
+  useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [messages.length]);
+
+  const send = async (event: Event) => {
+    event.preventDefault();
+    const message = draft.trim();
+    if (!message || sending) return;
+    setSending(true);
+    try { await supervisorApi.send(message); setDraft(''); chat.reload(); }
+    catch (error) { toast(errorText(error, 'Your message could not be sent.'), 'error'); } finally { setSending(false); }
+  };
+
+  return (
+    <div class="card">
+      <div class="card-title"><i class="fas fa-user-shield" aria-hidden="true"></i> Your Supervisor{supervisor ? `: ${supervisor.name}` : ''}</div>
+      {!chat.data ? (chat.error ? <EmptyState tone="error" compact title="Messages could not be loaded" onRetry={chat.reload} /> : <EnejiLoader variant="inline" label="Loading messages…" />)
+        : !supervisor ? <EmptyState icon="fa-user-shield" compact title="You do not have a supervisor yet" />
+        : (
+          <>
+            {supervisor.phone ? <p class="dc-muted"><a href={`tel:${supervisor.phone}`}><i class="fas fa-phone" aria-hidden="true"></i> {supervisor.phone}</a></p> : null}
+            <div class="chat-window" ref={box} role="log" aria-live="polite" aria-label="Messages with your supervisor">
+              {messages.length === 0 ? <div class="chat-system">No messages yet.</div> : messages.map((message) => {
+                const mine = message.sender === 'dco';
+                return (
+                  <div key={message.id} class={`chat-msg ${mine ? 'sent' : 'received'}`}>
+                    <div class="chat-msg-bubble">{message.message}</div>
+                    <div class="chat-msg-meta">{mine ? 'You' : supervisor.name} · {timeAgo(message.created_at)}</div>
+                  </div>
+                );
+              })}
+            </div>
+            <form class="chat-input-row" onSubmit={send}>
+              <label class="sr-only" for="dc-supervisor-input">Message your supervisor</label>
+              <input id="dc-supervisor-input" class="chat-input" value={draft} maxLength={2000} placeholder="Message your supervisor…" onInput={(event) => setDraft(event.currentTarget.value)} />
+              <button type="submit" class="chat-send-btn" disabled={sending || !draft.trim()} aria-label="Send message"><i class={`fas ${sending ? 'fa-spinner fa-spin' : 'fa-paper-plane'}`} aria-hidden="true"></i></button>
+            </form>
+          </>
+        )}
+    </div>
+  );
+}
+
 export default function SupportTab(_props: { active: boolean }) {
   const { toast } = useDco();
   const tickets = useLoad((signal) => supportApi.tickets(signal), []);
@@ -92,6 +149,7 @@ export default function SupportTab(_props: { active: boolean }) {
 
   return (
     <div>
+      <SupervisorChat />
       <div class="card">
         <div class="card-title"><i class="fas fa-headset" aria-hidden="true"></i> Contact Support</div>
         <form onSubmit={create} noValidate>

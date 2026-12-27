@@ -148,6 +148,13 @@ export const authApi = {
   logout: () => apiCall<Dict>('/auth/logout', { method: 'POST' }),
 };
 
+/* ── The administrator's notifications ──────────────────────── */
+export const notificationsApi = {
+  list: (signal?: Sig) => get<{ notifications: Dict[]; unread: number }>('/admin/notifications', signal),
+  read: (id: string) => apiCall<Dict>(`/admin/notifications/${enc(id)}/read`, { method: 'PATCH' }),
+  readAll: () => apiCall<Dict>('/admin/notifications/read-all', { method: 'PATCH' }),
+};
+
 /* ── Accounts (admin_dashboard_routes.py) ───────────────────── */
 export const usersApi = {
   list: (p: { search?: string; type?: string; status?: string; page: number; limit: number }, signal?: Sig) => get(`/admin/users${query(p)}`, signal, 45000),

@@ -242,7 +242,8 @@ async def _token_balance(identifier: str) -> int:
 
 
 def _authorize(current_user: dict, identifier: str) -> None:
-    if str(current_user.get("role") or "").lower() in {"admin", "supervisor"}:
+    # Drafts, submissions and presence are the officer's own evidence: a supervisor reviews them, never writes them.
+    if str(current_user.get("role") or "").lower() == "admin":
         return
     owner_ids = {
         str(current_user.get("dco_id") or ""),
@@ -2531,6 +2532,13 @@ async def _current_tracker_user(request: Request) -> dict:
     return await get_dco_user(request)
 
 
+def _status_for_officer(status: Any, row: dict) -> str:
+    """Match Centre work sent back by the supervisor reads as "rejected" (sent back) until resubmitted."""
+    if str(row.get("review_status") or "") == "returned" and str(status or "").lower() in ("accepted", "assigned"):
+        return "rejected"
+    return str(status or "assigned")
+
+
 def _overlay_player_row(request_doc: dict, assignment: dict) -> dict:
     """A player assigned from inside a club request must read as that player, not as the club."""
     ref = str(assignment.get("player_request_id") or assignment.get("request_reference_id") or "")
@@ -3327,14 +3335,14 @@ async def tracker_assignments(request: Request):
                 "assignment_notes": assignment_notes,
 
                 # Assignment status
-                "status": (
+                "status": _status_for_officer(
                     assignment_snapshot.get("status")
                     or stats_request_snapshot.get("status")
                     or stats_request_snapshot.get("assignment_status")
                     or stats_request_snapshot.get("acceptance_status")
                     or assignment_snapshot.get("assignment_status")
-                    or assignment_snapshot.get("acceptance_status")
-                    or "assigned"
+                    or assignment_snapshot.get("acceptance_status"),
+                    stats_request_snapshot,
                 ),
 
                 # Linking fields
@@ -3920,11 +3928,7 @@ async def save_widget_draft(id: str, request: Request, payload: DraftRequest):
 
     saved_draft_id = await _run_atomic(persist)
     if liveness_sessions_collection is not None:
-        await liveness_sessions_collection.find_one_and_update(
-            {"user_id": id},
-            {"$set": {"user_id": id, "is_active": True, "updated_at": now}},
-            upsert=True,
-        )
+        await _mark_online(id, now)
     doc_id = str(saved_draft_id)
     return JSONResponse({"success": True, "_id": doc_id, "id": doc_id, "message": "Draft saved"})
 
@@ -4216,6 +4220,7 @@ async def submit_widget_stats(id: str, request: Request, payload: WidgetSubmitRe
                     completed_assignment_id,
                     {
                         "status": "pending_approval" if waiting else "completed",
+                        "review_status": "",
                         "submitted_at": now,
                         "completed_at": None if waiting else now,
                         "submission_id": root_id,
@@ -4245,11 +4250,6 @@ async def submit_widget_stats(id: str, request: Request, payload: WidgetSubmitRe
         await _complete_requests(
             [aid for aid in assignment_ids if not supervisors_by_assignment.get(aid, supervisor_id)], id)
 
-        if liveness_sessions_collection is not None:
-            await liveness_sessions_collection.update_many(
-                {"user_id": id, "is_active": True},
-                {"$set": {"is_active": False, "updated_at": now}},
-            )
         # Final score, lineup players' records, live feed and notifications (never fails the submission).
         import live_match_service
         await live_match_service.on_final_submission(record, id)
@@ -4274,16 +4274,32 @@ async def record_presence(id: str, request: Request):
     return JSONResponse({"success": True, **standing})
 
 
+async def _mark_online(officer_id: str, now: datetime, **details: str) -> None:
+    """One presence record per officer.
+
+    The collection has a unique index on ``session_id`` (shared with sign-up liveness checks), so each
+    presence record carries its own: without it only the first officer ever could be shown as online.
+    """
+    await liveness_sessions_collection.find_one_and_update(
+        {"user_id": officer_id},
+        {"$set": {"user_id": officer_id, "session_id": f"PRESENCE-{officer_id}", "is_active": True,
+                  "updated_at": now, **details}},
+        upsert=True,
+    )
+
+
 @router.post("/api/dco/{id}/liveness/heartbeat")
 async def liveness_heartbeat(id: str, request: Request):
     user = await get_current_user(request)
     _authorize(user, id)
     now = _now()
-    await liveness_sessions_collection.find_one_and_update(
-        {"user_id": id},
-        {"$set": {"user_id": id, "is_active": True, "updated_at": now}},
-        upsert=True,
-    )
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    await _mark_online(id, now, screen=str(body.get("screen") or "")[:30],
+                       assignment_id=str(body.get("assignment_id") or "")[:60])
     return JSONResponse({"success": True, "is_active": True, "user_id": id})
 
 

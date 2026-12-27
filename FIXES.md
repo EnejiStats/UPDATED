@@ -1,3 +1,42 @@
+# Supervisor dashboard rebuild and officer–supervisor–admin alignment
+
+## Supervisor dashboard
+Source: `backend/frontend-src/dashboards/supervisor/` · shell: `backend/templates/supervisor-dashboard.html` ·
+build: `npm run build` (or `node build-dashboards.mjs supervisor`). Same URL (`/supervisor-dashboard`); old
+tab addresses redirect. The old static pages (`static/supervisor-dashboard/`) are removed.
+
+The previous 21 screens are now 8 tabs: Overview, Live Monitoring, Matches & Assignments, My Officers,
+Review, Earnings, Messages (notifications, officer chat, support), Account (profile, bank, password,
+subscription).
+
+## Server
+New: `app/supervisor_ops.py` (presence, control room, matches, assigning), `app/realtime.py` (WebSocket
+"reload this" signals from database changes), `app/pay_rules.py` (one pay calculation for officers and
+supervisors). Rewritten: `app/supervisor_dashboard_routes.py`.
+
+Faults fixed:
+- Only one officer could ever show as online (presence records collided on a unique index).
+- The officer dashboard never sent an online signal; team tracking never sent its location.
+- Supervisor assignments did not reach the officer.
+- Approved money could be requested twice; supervisor pay ignored the admin's rates; a decided payout could be flipped.
+- Supervisors could write match data on an officer's behalf.
+- Admin, player and club had no live alerts; admin had no place to read notifications.
+- Pop-up windows on admin, club and officer dashboards opened underneath the side menu.
+
+## Rules in use (change in `app/pay_rules.py` / `app/supervisor_ops.py`)
+- Pay is per approved player (`PAY_PER_PLAYER = True`); a whole-match record is one unit.
+- Supervisors can assign an individual player only when that player has a paid statistics request waiting for an officer.
+- Pay is counted per player: one submission covering three players pays three times the rate.
+- Team limit 11 officers; 8 active officers per match; 3 players per officer per match; no two matches
+  within 3 h 30 min.
+- Online = signal in the last 75 seconds.
+
+## Deployment notes
+- Live updates use MongoDB change streams on a replica set (Atlas qualifies) and fall back to polling.
+- Officers must allow location on their device for the venue check.
+
+---
+
 # Fix notes — DCO dashboard, Livescore and Match Report rebuild
 
 ## DCO dashboard (rebuilt in the same pattern as the Player, Club and Admin dashboards)
