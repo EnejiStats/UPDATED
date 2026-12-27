@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Payment confirmation — EnejiStats</title>
+<style>
+:root{font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#172033;background:#f4f7fb}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px}
+main{width:min(560px,100%);background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:30px;box-shadow:0 16px 50px #10204012}
+.logo{font-weight:900;color:#004aad;letter-spacing:.04em}h1{font-size:1.5rem;margin:18px 0 8px}p{color:#64748b;line-height:1.6}.status{padding:14px;border-radius:10px;background:#eff6ff;color:#1d4ed8;margin:18px 0;font-weight:650}.ref{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}a{display:inline-block;padding:11px 16px;border-radius:9px;background:#004aad;color:#fff;text-decoration:none;font-weight:700}a.secondary{background:#eef2f7;color:#243047}
+</style></head>
+<body><main>
+<div class="logo">ENEJISTATS</div>
+<h1>Confirming your payment</h1>
+<p id="intro">We are checking the transaction directly with your selected payment provider. Please keep this page open.</p>
+<div class="status" id="status" role="status">Verifying payment…</div>
+<p>Payment reference: <span class="ref" id="reference">—</span></p>
+<div class="actions"><a href="/">Return to dashboard</a><a class="secondary" href="/pricing.html">View pricing</a></div>
+</main>
+<script>
+(function(){
+  'use strict';
+  var params=new URLSearchParams(location.search);
+  var gateway=(params.get('gateway')||'').toLowerCase();
+  var reference=params.get('reference')||params.get('tx_ref')||'';
+  var transactionId=params.get('transaction_id')||'';
+  var statusEl=document.getElementById('status');
+  document.getElementById('reference').textContent=reference||'Not supplied';
+  function show(message,ok){statusEl.textContent=message;statusEl.style.background=ok?'#ecfdf5':'#fff7ed';statusEl.style.color=ok?'#047857':'#9a3412';}
+  if(params.get('cancelled')==='1'||params.get('status')==='cancelled'){
+    show('Checkout was cancelled. No payment has been confirmed.',false);return;
+  }
+  if(!reference){show('A payment reference was not returned. Please contact EnejiStats support before attempting another payment.',false);return;}
+  var token='';try{token=localStorage.getItem('enejistats_token')||'';}catch(e){}
+  var endpoint=gateway==='opay'?'/api/payment/opay/verify':'/api/payment/flutterwave/verify';
+  var body=gateway==='opay'?{reference:reference}:{reference:reference,transaction_id:transactionId};
+  if(!token){show('Payment return received. Sign in to the account used for this purchase to verify the transaction.',false);return;}
+  fetch(endpoint,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token,'Accept':'application/json'},body:JSON.stringify(body)})
+    .then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.detail||d.message||'Verification request failed');return d;});})
+    .then(function(d){
+      if(d.verified)show((d.settlement&&d.settlement.already_processed)?'This payment has already been processed.':(d.message||'Payment verified successfully. Your EnejiStats account has been activated.'),true);
+      else show(d.message||'The provider has not confirmed a successful matching payment. If you were charged, contact support with this reference.',false);
+    })
+    .catch(function(e){show(e.message||'Payment verification could not be completed. Please retry or contact support.',false);});
+})();
+</script></body></html>

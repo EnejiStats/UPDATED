@@ -1,0 +1,1643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>EnejiStats — Stats Requests</title>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"/>
+<meta http-equiv="Pragma" content="no-cache"/>
+<meta http-equiv="Expires" content="0"/>
+<script>
+window.addEventListener('pageshow', function (e) {
+  if (e.persisted) {
+    fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' })
+      .then(function (r) { if (!r.ok) window.location.replace('/login'); })
+      .catch(function () { window.location.replace('/login'); });
+  }
+});
+</script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
+<script src="https://unpkg.com/preact@10/dist/preact.umd.js"></script>
+<script src="https://unpkg.com/preact@10/hooks/dist/hooks.umd.js"></script>
+<style>
+:root{
+  --primary:#004aad;--primary-light:#0066cc;--gold:#ffd700;
+  --dark:#1e1e2f;--dark2:#15192a;--dark3:#0f172a;
+  --success:#22c55e;--warning:#f59e0b;--danger:#ef4444;--info:#38bdf8;
+  --muted:#64748b;--text:#e2e8f0;--text2:#94a3b8;
+  --border:rgba(255,255,255,.08);--radius:12px;
+  --tab-gutter:clamp(.75rem,2vw,1.5rem);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;min-width:0;overflow-x:clip;overflow-y:visible}
+body{font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;background:var(--dark3);color:var(--text);min-height:100vh;display:flex;flex-direction:column}
+#app-root{width:100%;min-height:100vh}
+.content{display:block;width:100%;max-width:none;min-width:0;padding:var(--tab-gutter)}
+.page{display:none;width:100%;max-width:none;min-width:0;margin:0}
+.page.active{display:block}
+
+.badge{display:inline-block;font-size:.65rem;font-weight:800;padding:2px 8px;border-radius:99px;text-transform:uppercase;letter-spacing:.3px}
+.badge-active{background:rgba(34,197,94,.15);color:#4ade80}
+.badge-warning{background:rgba(245,158,11,.15);color:#fbbf24}
+.badge-danger{background:rgba(239,68,68,.15);color:#f87171}
+.badge-info{background:rgba(56,189,248,.15);color:#7dd3fc}
+.badge-muted{background:rgba(100,116,139,.15);color:var(--muted)}
+.badge-player{background:rgba(56,189,248,.15);color:#7dd3fc}
+.badge-club{background:rgba(255,215,0,.12);color:#fde68a}
+.badge-xs{font-size:.58rem}
+.badge i{margin-right:2px}
+
+.btn{display:inline-flex;align-items:center;gap:.35rem;padding:.5rem 1rem;border-radius:8px;font-weight:700;font-size:.8rem;cursor:pointer;border:none;font-family:inherit;transition:all .18s}
+.btn-primary{background:var(--primary);color:#fff}
+.btn-primary:hover{background:var(--primary-light)}
+.btn-success{background:var(--success);color:#fff}
+.btn-success:hover{background:#16a34a}
+.btn-danger{background:rgba(239,68,68,.15);border:1.5px solid var(--danger);color:#f87171}
+.btn-danger:hover{background:var(--danger);color:#fff}
+.btn-ghost{background:rgba(255,255,255,.06);border:1.5px solid var(--border);color:var(--text2)}
+.btn-ghost:hover{background:rgba(255,255,255,.12);color:#fff}
+.btn-sm{padding:.35rem .7rem;font-size:.75rem}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+
+.filter-row{display:flex;gap:.65rem;flex-wrap:wrap;margin-bottom:1.1rem;align-items:center;width:100%}
+.filter-row>*{min-width:0}
+.filter-tab{padding:.4rem .85rem;border-radius:7px;border:1.5px solid var(--border);background:rgba(255,255,255,.04);color:var(--muted);font-size:.78rem;font-weight:600;cursor:pointer;transition:all .18s;font-family:inherit;display:inline-flex;align-items:center;gap:.3rem}
+.filter-tab.active{background:var(--primary);border-color:var(--primary);color:#fff}
+.filter-tab:hover:not(.active){border-color:var(--primary-light);color:#fff}
+.tab-count{font-size:.62rem;font-weight:800;padding:1px 6px;border-radius:99px;background:rgba(255,255,255,.12);color:inherit}
+.search-input{padding:.42rem .85rem;border-radius:7px;border:1.5px solid var(--border);background:rgba(255,255,255,.05);color:var(--text);font-size:.82rem;outline:none;font-family:inherit;min-width:200px;max-width:100%}
+.search-input:focus{border-color:var(--primary)}
+.search-input::placeholder{color:#475569}
+.search-input:disabled{opacity:.5;cursor:not-allowed}
+.sreq-filter-row{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.85rem;align-items:center;padding:.65rem .85rem;background:rgba(255,255,255,.03);border-radius:8px;border:1px solid var(--border);width:100%}
+
+.form-group{margin-bottom:1rem}
+.form-label{display:block;font-size:.75rem;font-weight:700;color:var(--muted);margin-bottom:.35rem;text-transform:uppercase;letter-spacing:.3px}
+.form-control{width:100%;padding:.6rem .85rem;background:rgba(255,255,255,.05);border:1.5px solid var(--border);border-radius:8px;color:var(--text);font-size:.85rem;font-family:inherit;outline:none}
+.form-control:focus{border-color:var(--primary)}
+.form-control::placeholder{color:#475569}
+textarea.form-control{resize:vertical;min-height:90px}
+
+.modal-overlay{position:fixed;inset:0;background:rgba(15,23,42,.85);z-index:9999;display:flex;align-items:center;justify-content:center;padding:1rem;opacity:0;pointer-events:none;transition:opacity .2s}
+.modal-overlay.open{opacity:1;pointer-events:all}
+.modal-box{background:#1e293b;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:1.75rem;max-width:540px;width:100%;transform:translateY(20px);transition:transform .2s}
+.modal-overlay.open .modal-box{transform:none}
+.modal-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem}
+.modal-title{font-size:1rem;font-weight:800;color:#fff}
+.modal-title i{margin-right:.4rem}
+.modal-close{background:none;border:none;color:var(--muted);cursor:pointer;font-size:1.2rem;line-height:1}
+.modal-close:hover{color:#fff}
+
+.toast-container{position:fixed;bottom:1.5rem;right:1.5rem;z-index:99999;display:flex;flex-direction:column;gap:.5rem}
+.toast{background:#1e293b;border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:.7rem 1rem;min-width:240px;max-width:360px;font-size:.83rem;color:var(--text);display:flex;align-items:center;gap:.55rem;box-shadow:0 8px 32px rgba(0,0,0,.4);animation:toastIn .2s ease;cursor:pointer}
+.toast.t-success{border-left:4px solid var(--success)}
+.toast.t-error{border-left:4px solid var(--danger)}
+.toast.t-info{border-left:4px solid var(--info)}
+.toast.t-warn{border-left:4px solid var(--warning)}
+@keyframes toastIn{from{opacity:0;transform:translateX(30px)}to{opacity:1;transform:none}}
+
+.empty{text-align:center;padding:3rem 1rem;color:#475569}
+.empty i{font-size:2.5rem;opacity:.3;display:block;margin-bottom:.65rem}
+.loading{text-align:center;padding:2.5rem;color:var(--muted);font-size:.85rem}
+.spinner{display:inline-block;width:18px;height:18px;border:2px solid rgba(255,255,255,.2);border-top-color:#fff;border-radius:50%;animation:spin .6s linear infinite;vertical-align:middle}
+@keyframes spin{to{transform:rotate(360deg)}}
+.section-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;gap:.75rem;flex-wrap:wrap;width:100%}
+.section-header>*{min-width:0}
+.section-title{font-size:.95rem;font-weight:800;color:#fff}
+.section-title i{color:var(--gold);margin-right:.45rem}
+.mono{font-family:monospace;font-size:.78rem}
+.gap-sm{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+.text-success{color:var(--success)}
+.text-danger{color:var(--danger)}
+.text-gold{color:var(--gold)}
+.text-muted{color:var(--muted)}
+.text-sm{font-size:.78rem}
+.fw700{font-weight:700}
+.ref-text{font-family:monospace;color:var(--gold);font-weight:800}
+.origin-tag{display:inline-flex;padding:.18rem .4rem;border-radius:5px;font-size:.68rem;font-weight:800}
+
+/* ── STATS REQUEST CARDS ── */
+.sreq-card{background:var(--dark);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:.75rem;overflow:hidden;border-left:3px solid var(--warning);transition:box-shadow .18s,transform .15s;width:100%;min-width:0}
+.sreq-card:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(0,0,0,.3)}
+.sreq-card.s-assigned{border-left-color:var(--info)}
+.sreq-card.s-completed{border-left-color:var(--success)}
+.sreq-card.s-rejected{border-left-color:var(--danger)}
+.sreq-card-hdr{padding:.75rem 1rem;background:rgba(255,255,255,.03);display:flex;align-items:center;justify-content:space-between;cursor:pointer;gap:.5rem;user-select:none}
+.sreq-card-hdr:hover{background:rgba(255,255,255,.06)}
+.sreq-card-hdr-left{display:flex;align-items:center;gap:.55rem;flex:1;min-width:0;flex-wrap:wrap}
+.sreq-card-hdr-right{display:flex;align-items:center;gap:.55rem;flex-shrink:0}
+.sreq-card-body{padding:1rem;border-top:1px solid var(--border);display:none;min-width:0}
+.sreq-card-body.open{display:block}
+.sreq-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:.55rem;margin-bottom:.85rem;width:100%}
+.sreq-chip{padding:.45rem .65rem;background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:8px}
+.sreq-chip .rdlbl{font-size:.57rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.3px}
+.sreq-chip .rdval{margin-top:.15rem;font-weight:600;font-size:.8rem;color:var(--text);word-break:break-all}
+.sreq-chip.chip-ref{background:rgba(0,74,173,.12);border-color:rgba(0,74,173,.3)}
+.sreq-chip.chip-ref .rdval{font-size:.78rem}
+.sreq-expand-btn{color:var(--muted);font-size:.82rem;transition:transform .2s;flex-shrink:0}
+.sreq-expand-btn.open{transform:rotate(180deg)}
+.sreq-notes-block{background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:8px;padding:.65rem .85rem;margin-bottom:.85rem}
+.sreq-notes-block .rdlbl{font-size:.57rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.3px;margin-bottom:.3rem}
+.sreq-notes-block .rdval{font-size:.82rem;color:var(--text2);line-height:1.5;white-space:pre-wrap}
+
+/* ── SCOUT GRID / CHIPS ── */
+.scout-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:.6rem;margin:.65rem 0 1rem}
+.scout-chip{background:var(--dark3);border:2px solid var(--border);border-radius:10px;padding:.65rem .6rem;text-align:center;cursor:pointer;transition:all .18s}
+.scout-chip:hover{border-color:#0066cc;background:rgba(0,102,204,.08)}
+.scout-chip.sc-sel{border-color:var(--primary);background:rgba(0,74,173,.2)}
+.scout-chip.sc-busy{border-color:var(--warning);opacity:.75;cursor:default}
+.scout-chip.sc-avail{border-color:rgba(34,197,94,.4)}
+.scout-chip.sc-sel.sc-avail{border-color:var(--primary)}
+.scout-chip .scn{font-weight:700;font-size:.8rem;color:var(--text);margin-bottom:.2rem}
+.scout-chip .scl{font-size:.68rem;color:var(--muted)}
+.scout-chip .scs{font-size:.63rem;margin-top:.2rem;font-weight:700}
+.scout-chip.sc-busy .scs{color:var(--warning)}
+.scout-chip.sc-avail .scs{color:var(--success)}
+
+/* ── FIXTURE / CLUB FOLDERS ── */
+.sreq-folder{background:var(--dark);border:1px solid var(--border);border-radius:14px;margin-bottom:1rem;overflow:hidden;box-shadow:0 8px 28px rgba(0,0,0,.18)}
+.sreq-folder-hdr{display:flex;align-items:center;gap:.75rem;padding:.9rem 1rem;background:linear-gradient(135deg,rgba(0,74,173,.18),rgba(255,255,255,.035));border-bottom:1px solid var(--border);cursor:pointer}
+.sreq-folder-hdr:hover{background:linear-gradient(135deg,rgba(0,74,173,.25),rgba(255,255,255,.05))}
+.sreq-folder-icon{width:38px;height:38px;border-radius:10px;background:rgba(0,102,204,.16);border:1px solid rgba(56,189,248,.2);display:flex;align-items:center;justify-content:center;color:var(--info);flex-shrink:0}
+.sreq-folder-main{min-width:0;flex:1}
+.sreq-folder-title{font-weight:900;color:#fff;font-size:.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sreq-folder-title .vs{color:var(--gold)}
+.sreq-folder-meta{display:flex;gap:.45rem;flex-wrap:wrap;margin-top:.28rem}
+.sreq-folder-meta span{font-size:.65rem;color:var(--text2);display:inline-flex;align-items:center;gap:.25rem}
+.sreq-folder-count{display:flex;align-items:center;gap:.35rem;flex-shrink:0}
+.sreq-folder-body{padding:.75rem;background:rgba(0,0,0,.08);display:none}
+.sreq-folder-body.open{display:block}
+.sreq-club-folder{border:1px solid rgba(255,255,255,.08);border-radius:11px;margin-bottom:.7rem;overflow:hidden;background:rgba(255,255,255,.018)}
+.sreq-club-folder:last-child{margin-bottom:0}
+.sreq-club-hdr{display:flex;align-items:center;gap:.6rem;padding:.65rem .75rem;cursor:pointer;background:rgba(255,255,255,.025);border-bottom:1px solid rgba(255,255,255,.06)}
+.sreq-club-hdr:hover{background:rgba(255,255,255,.05)}
+.sreq-club-icon{width:28px;height:28px;border-radius:7px;background:rgba(255,215,0,.1);color:var(--gold);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.sreq-club-main{min-width:0;flex:1}
+.sreq-club-name{font-size:.78rem;font-weight:800;color:#fff}
+.sreq-club-sub{font-size:.62rem;color:var(--muted);margin-top:.12rem}
+.sreq-club-body{padding:.65rem;display:none}
+.sreq-club-body.open{display:block}
+.sreq-club-body .sreq-card{margin-bottom:.55rem}
+.sreq-club-body .sreq-card:last-child{margin-bottom:0}
+.sreq-origin{background:rgba(56,189,248,.09);border:1px solid rgba(56,189,248,.18);color:#7dd3fc!important}
+.sreq-folder-chevron,.sreq-club-chevron{transition:transform .18s;color:var(--muted);font-size:.72rem}
+.sreq-folder-chevron.open,.sreq-club-chevron.open{transform:rotate(180deg)}
+.sreq-unmatched-label{font-size:.7rem;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin:.9rem 0 .5rem;display:flex;align-items:center;gap:.45rem}
+
+/* ── REQUEST DETAILS MODAL ── */
+.rd-grid{display:grid;grid-template-columns:1fr 1fr;gap:.65rem;margin-bottom:1rem}
+.rd-chip{padding:.5rem .75rem;background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:8px}
+.rd-chip .rdlbl{font-size:.57rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.3px}
+.rd-chip .rdval{margin-top:.2rem;font-weight:600;font-size:.82rem;color:var(--text);word-break:break-all}
+.rd-notes{background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:8px;padding:.7rem .9rem;margin-top:.5rem}
+.rd-notes .rdlbl{font-size:.57rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.3px;margin-bottom:.3rem}
+.rd-notes .rdval{font-size:.83rem;color:var(--text2);line-height:1.5;white-space:pre-wrap}
+
+/* ── SEARCHABLE SELECT ── */
+.ss-wrap{position:relative}
+.smart-select-results{position:absolute;z-index:300;background:var(--dark);border:1px solid var(--border);border-radius:8px;max-height:220px;overflow-y:auto;width:100%;top:calc(100% + 2px);left:0}
+.smart-select-item{padding:8px 12px;cursor:pointer;font-size:.82rem;color:var(--text)}
+.smart-select-item:hover{background:rgba(255,255,255,.08)}
+.smart-select-item small{color:var(--muted);margin-left:6px}
+
+@media(max-width:700px){
+  .content{padding:.75rem}
+  .filter-row,.sreq-filter-row{align-items:stretch}
+  .filter-row>*{flex:1 1 145px}
+  .sreq-folder-hdr{align-items:flex-start}
+  .sreq-folder-count{margin-left:auto}
+  .sreq-folder-title{white-space:normal}
+}
+@media(max-width:500px){.rd-grid{grid-template-columns:1fr}}
+.assign-row{border:1px solid var(--border);border-radius:10px;padding:.7rem;margin-bottom:.6rem}
+.assign-all{border-color:var(--primary)}
+.assign-head{display:flex;justify-content:space-between;gap:.5rem;color:var(--text);margin-bottom:.5rem}
+.assign-pair{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}
+.assign-field{min-width:0}
+.assign-field select{width:100%}
+.assign-field option{background:#1e293b;color:#fff}
+@media(max-width:560px){.assign-pair{grid-template-columns:1fr}}
+</style>
+<script>
+/* EnejiStats embed bridge: when a tab is loaded inside the admin shell iframe, the shell owns navigation/auth. */
+(function(){
+  var embedded=false;
+  try{embedded=window.self!==window.top;}catch(e){embedded=true;}
+  if(!embedded)return;
+  document.documentElement.classList.add('eneji-embedded');
+  try{
+    var a=window.parent&&window.parent.__ENEJI_ADMIN_AUTH,t=a&&a.getToken&&a.getToken();
+    if(t&&!sessionStorage.getItem('adm_token'))sessionStorage.setItem('adm_token',t);
+  }catch(e){}
+  var own=null;try{own=new URLSearchParams(location.search).get('page');}catch(e){}
+  window.__ENEJI_EMBED_NAV=function(page){
+    if(!own||page===own)return false;
+    try{window.parent.postMessage({type:'ADMIN_TAB_NAVIGATE',page:page},location.origin);}catch(e){}
+    return true;
+  };
+  window.__ENEJI_EMBED_LOGOUT=function(){
+    try{var a=window.parent.__ENEJI_ADMIN_AUTH;if(a&&a.logout){a.logout();return true;}}catch(e){}
+    try{window.parent.location.replace('/login');return true;}catch(e){}
+    return false;
+  };
+  document.addEventListener('click',function(ev){
+    var el=ev.target&&ev.target.closest?ev.target.closest('a[href*="/admin-dashboard"]'):null;
+    if(!el)return;
+    var m=/[?&]page=([^&#]+)/.exec(el.getAttribute('href')||'');
+    if(m){ev.preventDefault();try{window.parent.postMessage({type:'ADMIN_TAB_NAVIGATE',page:decodeURIComponent(m[1])},location.origin);}catch(e){}}
+  },true);
+})();
+</script>
+<style>
+/* Embedded inside the admin shell: hide the duplicate sidebar/topbar and let the iframe own the scroll. */
+html.eneji-embedded body{display:block!important;min-height:0!important}
+html.eneji-embedded .sidebar,html.eneji-embedded .topbar{display:none!important}
+html.eneji-embedded .main{margin-left:0!important;min-height:0!important;width:100%}
+html.eneji-embedded .content{padding:1.25rem 1.5rem}
+@media(max-width:700px){html.eneji-embedded .content{padding:.9rem .75rem}}
+</style>
+</head>
+<body>
+<div id="app-root"></div>
+
+<script>
+'use strict';
+const { h, render, Fragment } = preact;
+const { useState, useEffect, useRef, useCallback, useMemo } = preactHooks;
+
+/* ═══════════════════════════════════════════════════════════
+   ENDPOINTS
+   ═══════════════════════════════════════════════════════════ */
+const ENDPOINTS = {
+  me: '/api/admin/me',
+  statsRequests: '/api/admin/stats-requests/all',
+  matches: '/api/admin/match-centre/matches',
+  availableScouts: '/api/admin/dco/available',
+  scoutAssignments: '/api/admin/match-centre/dco/assignments?limit=500',
+  countries: '/api/public/countries'
+};
+const REQUEST_PAGE_SIZE = 500;
+const MAX_REQUEST_PAGES = 1000;
+const LOAD_TIMEOUT_MS = 20000;
+
+/* ═══════════════════════════════════════════════════════════
+   GENERIC HELPERS
+   ═══════════════════════════════════════════════════════════ */
+function text(v) { return v === undefined || v === null ? '' : String(v).trim(); }
+
+function pick(obj, keys, fallback) {
+  if (!obj) return fallback === undefined ? '' : fallback;
+  for (let i = 0; i < keys.length; i++) {
+    const v = obj[keys[i]];
+    if (v !== undefined && v !== null && v !== '') return v;
+  }
+  return fallback === undefined ? '' : fallback;
+}
+
+function asList(data, keys) {
+  if (Array.isArray(data)) return data;
+  for (let i = 0; i < keys.length; i++) {
+    if (data && Array.isArray(data[keys[i]])) return data[keys[i]];
+  }
+  return [];
+}
+
+function spaced(v) { return text(v).replace(/_/g, ' '); }
+function titleCase(v) { return text(v).replace(/\b\w/g, function (c) { return c.toUpperCase(); }); }
+
+// Capitalises the first letter of each word without lowering acronyms or touching codes.
+function properCase(v) {
+  return text(v).replace(/(^|[\s\-\/(])([a-zà-ÿ])/g, function (m, gap, ch) { return gap + ch.toUpperCase(); });
+}
+
+function formatDate(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function formatDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  return formatDate(iso) + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}
+
+function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+
+async function api(method, path, body, signal) {
+  const opts = { method: method, credentials: 'include', cache: 'no-store', headers: {} };
+  if (signal) opts.signal = signal;
+  if (body) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  if (res.status === 401) {
+    window.location.replace('/login');
+    throw new Error('Unauthorized');
+  }
+  if (!res.ok) {
+    const raw = await res.text();
+    let message = raw;
+    try {
+      const parsed = JSON.parse(raw);
+      const found = parsed.message || parsed.detail || raw;
+      message = (found && found.message) || found;
+    } catch (e) { /* plain-text error body */ }
+    if (typeof message !== 'string') message = JSON.stringify(message);
+    throw new Error(message || res.statusText);
+  }
+  if (!(res.headers.get('content-type') || '').includes('application/json')) return {};
+  try { return await res.json(); } catch (e) { return {}; }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   TOASTS
+   ═══════════════════════════════════════════════════════════ */
+const toastListeners = new Set();
+let toastSeq = 0;
+
+function toast(message, type) {
+  const item = { id: ++toastSeq, message: String(message), type: type || 'info' };
+  toastListeners.forEach(function (fn) { fn(item); });
+}
+
+const TOAST_STYLE = {
+  success: { cls: 't-success', icon: 'fa-check-circle', color: '#4ade80' },
+  error: { cls: 't-error', icon: 'fa-times-circle', color: '#f87171' },
+  warn: { cls: 't-warn', icon: 'fa-exclamation-circle', color: '#fbbf24' },
+  info: { cls: 't-info', icon: 'fa-info-circle', color: '#7dd3fc' }
+};
+
+function ToastHost() {
+  const [items, setItems] = useState([]);
+  useEffect(function () {
+    function onToast(item) {
+      setItems(function (list) { return list.concat(item); });
+      setTimeout(function () {
+        setItems(function (list) { return list.filter(function (x) { return x.id !== item.id; }); });
+      }, 4500);
+    }
+    toastListeners.add(onToast);
+    return function () { toastListeners.delete(onToast); };
+  }, []);
+  return h('div', { className: 'toast-container' }, items.map(function (t) {
+    const s = TOAST_STYLE[t.type] || TOAST_STYLE.info;
+    return h('div', {
+      key: t.id,
+      className: 'toast ' + s.cls,
+      onClick: function () { setItems(function (list) { return list.filter(function (x) { return x.id !== t.id; }); }); }
+    },
+      h('i', { className: 'fas ' + s.icon, style: 'color:' + s.color }),
+      h('span', null, t.message));
+  }));
+}
+
+/* ═══════════════════════════════════════════════════════════
+   HOOKS
+   ═══════════════════════════════════════════════════════════ */
+function useClickOutside(ref, handler) {
+  const latest = useRef(handler);
+  latest.current = handler;
+  useEffect(function () {
+    function onPointerDown(e) {
+      const node = ref.current;
+      if (!node || node.contains(e.target)) return;
+      latest.current(e);
+    }
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown, { passive: true });
+    return function () {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+    };
+  }, [ref]);
+}
+
+function useCountries() {
+  const [countries, setCountries] = useState([]);
+  useEffect(function () {
+    let alive = true;
+    const controller = new AbortController();
+    fetch(ENDPOINTS.countries, { credentials: 'include', signal: controller.signal })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('countries request failed')); })
+      .then(function (d) {
+        if (!alive) return;
+        const rows = Array.isArray(d) ? d : (d.countries || d.data || []);
+        setCountries(rows.map(function (c) {
+          const code = text(pick(c, ['code', 'v', 'value', 'id']));
+          return { code: code, name: text(pick(c, ['name', 'l', 'label'], code)) };
+        }).filter(function (c) { return c.code && c.name; }));
+      })
+      .catch(function () { if (alive) setCountries([]); });
+    return function () { alive = false; controller.abort(); };
+  }, []);
+  return countries;
+}
+
+function useGeoList(url, listKey, nameKeys, labelKey, defaultLabel) {
+  const [state, setState] = useState({ items: [], loading: false, label: defaultLabel });
+  useEffect(function () {
+    if (!url) {
+      setState({ items: [], loading: false, label: defaultLabel });
+      return undefined;
+    }
+    const controller = new AbortController();
+    setState(function (s) { return { items: s.items, loading: true, label: s.label }; });
+    fetch(url, { credentials: 'include', signal: controller.signal })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('geo request failed')); })
+      .then(function (d) {
+        const items = asList(d, [listKey, 'data']).map(function (x) {
+          return typeof x === 'string' ? x : text(pick(x, nameKeys));
+        }).filter(Boolean);
+        setState({ items: items, loading: false, label: (d && d[labelKey]) || defaultLabel });
+      })
+      .catch(function (e) {
+        if (e.name !== 'AbortError') setState({ items: [], loading: false, label: defaultLabel });
+      });
+    return function () { controller.abort(); };
+  }, [url]);
+  return state;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   REQUEST MODEL HELPERS
+   ═══════════════════════════════════════════════════════════ */
+function canonicalRid(r) { return text(r && (r.request_id || r._id || r.id || r.reference_id)); }
+function actionRid(r) { return text(r && (r.action_request_id || r.request_id || r._id || r.id)); }
+
+function normalizeStatus(r) {
+  const s = text(r && (r.status || r.request_status || r.stats_status) || 'pending').toLowerCase().replace(/[\s-]+/g, '_');
+  if (s === 'submitted') return 'pending';
+  if (s === 'in_progress') return 'assigned';
+  if (s === 'complete') return 'completed';
+  if (s === 'declined') return 'rejected';
+  if (s === 'canceled') return 'cancelled';
+  return s;
+}
+
+function isPlayerRequest(r) {
+  const explicit = text(r.entity_type || r.entityType || r.requester_type || r.request_type).toLowerCase();
+  if (explicit === 'club') return false;
+  if (explicit === 'player') return true;
+  return !!(r.player_name || r.player_id || r.player_represents || r.jersey_number || (r.heatmap !== undefined && r.heatmap !== null));
+}
+
+function requesterName(r) {
+  return text(r && (r.requested_by_name || r.requested_by || r.requester_name || r.requesting_club_name || r.club_name || r.club_id || r.player_name || r.player_id)) || 'Unknown requester';
+}
+
+function requesterType(r) {
+  const x = text(r && (r.requested_by_type || r.requester_type || r.request_type)).toLowerCase();
+  return x || (r && r.club_name ? 'club' : 'player');
+}
+
+function findByActionId(list, id) {
+  id = text(id);
+  if (!id) return null;
+  return list.find(function (r) {
+    return [canonicalRid(r), actionRid(r), r.request_id, r._id, r.reference_id].some(function (v) { return text(v) === id; });
+  }) || null;
+}
+
+/* ── Match Centre register (used to enrich requests with authoritative fixture data) ── */
+function normalizeMatch(x) {
+  x = x || {};
+  return {
+    id: text(pick(x, ['id', '_id', 'match_id'])),
+    home: text(pick(x, ['home', 'home_team', 'home_team_name', 'homeTeam', 'home_club_name'])),
+    away: text(pick(x, ['away', 'away_team', 'away_team_name', 'awayTeam', 'away_club_name'])),
+    date: text(pick(x, ['date', 'match_date', 'event_date'])),
+    time: text(pick(x, ['time', 'match_time', 'kickoff_time'])),
+    venue: text(pick(x, ['venue', 'venue_name', 'stadium', 'venue_address'])),
+    country: text(pick(x, ['country', 'country_name'])),
+    state: text(pick(x, ['state', 'region', 'province', 'county', 'venue_state'])),
+    lga: text(pick(x, ['lga', 'local_area', 'district', 'venue_lga'])),
+    city: text(pick(x, ['city', 'city_name', 'town', 'venue_city']))
+  };
+}
+
+function findMatch(r, matches, byId) {
+  const mid = text(r.match_id || r.matchId);
+  if (mid && byId.has(mid)) return byId.get(mid);
+  const home = text(r.home_team || r.homeTeam || r.home_club_name).toLowerCase();
+  const away = text(r.away_team || r.awayTeam || r.away_club_name).toLowerCase();
+  if (!home && !away) return null;
+  const date = text(r.match_date || r.event_date || r.date);
+  const time = text(r.match_time || r.time || r.kickoff_time);
+  return matches.find(function (m) {
+    const mh = m.home.toLowerCase(), ma = m.away.toLowerCase();
+    const sameTeams = (home === mh && away === ma) || (home === ma && away === mh);
+    return sameTeams && (!date || !m.date || m.date === date) && (!time || !m.time || m.time === time);
+  }) || null;
+}
+
+// A request flagged for token review is frozen on the server, player rows included.
+function markUnderReview(rows, source) {
+  const flagged = new Set(source.filter(function (r) { return r && r.token_review_required; })
+    .map(function (r) { return text(r._id); }).filter(Boolean));
+  if (!flagged.size) return rows;
+  return rows.map(function (r) {
+    return !r.token_review_required && flagged.has(text(r.parent_mongo_id))
+      ? Object.assign({}, r, { parent_under_review: true }) : r;
+  });
+}
+
+function enrichRequest(r, matches, byId) {
+  const m = findMatch(r, matches, byId);
+  if (!m) return r;
+  return Object.assign({}, r, {
+    match_id: r.match_id || r.matchId || m.id,
+    home_team: r.home_team || r.homeTeam || m.home,
+    away_team: r.away_team || r.awayTeam || m.away,
+    match_date: r.match_date || r.event_date || m.date,
+    match_time: r.match_time || r.time || m.time,
+    venue_address: r.venue_address || r.venue || m.venue,
+    venue_state: r.venue_state || r.state || m.state,
+    venue_lga: r.venue_lga || r.city || m.lga || m.city,
+    venue_country: r.venue_country || r.country || m.country
+  });
+}
+
+function fixtureInfo(r) {
+  const id = text(r.match_id || r.matchId);
+  const home = text(r.home_team || r.homeTeam || r.home_club_name);
+  const away = text(r.away_team || r.awayTeam || r.away_club_name);
+  const date = text(r.match_date || r.event_date || r.date);
+  const time = text(r.match_time || r.time || r.kickoff_time);
+  let key = '';
+  if (id) key = 'match:' + id;
+  else if (home || away || date || time) key = 'fixture:' + [home.toLowerCase(), away.toLowerCase()].sort().join('|') + '|' + date + '|' + time;
+  return {
+    key: key,
+    home: home || 'Home Team',
+    away: away || 'Away Team',
+    date: date,
+    time: time,
+    venue: text(r.venue_address || r.venue || r.stadium)
+  };
+}
+
+/* ── Filtering (client-side, over the fully loaded list) ── */
+function filterRows(rows, f) {
+  let list = rows;
+  if (f.country) {
+    const want = f.country.toLowerCase(), name = f.countryName.toLowerCase();
+    list = list.filter(function (r) {
+      return [r.venue_country, r.country, r.venue_country_code, r.country_code].filter(Boolean).some(function (v) {
+        const value = String(v).toLowerCase();
+        return value === want || (name && value === name);
+      });
+    });
+  }
+  if (f.state) {
+    const want = f.state.toLowerCase();
+    list = list.filter(function (r) {
+      return text(r.venue_state || r.state || r.region || r.province || r.county).toLowerCase() === want;
+    });
+  }
+  if (f.lga) {
+    const want = f.lga.toLowerCase();
+    list = list.filter(function (r) { return text(r.venue_lga).toLowerCase().includes(want); });
+  }
+  if (f.dateFrom) {
+    const from = new Date(f.dateFrom + 'T00:00:00');
+    list = list.filter(function (r) { return new Date(r.match_date || r.event_date || r.date || r.created_at || r.submitted_at || 0) >= from; });
+  }
+  if (f.dateTo) {
+    const to = new Date(f.dateTo + 'T23:59:59');
+    list = list.filter(function (r) { return new Date(r.match_date || r.event_date || r.date || r.created_at || r.submitted_at || 0) <= to; });
+  }
+  if (f.search) {
+    list = list.filter(function (r) {
+      return [r.club_name, r.club_id, r.player_name, r.player_id, r.request_id, r._id, r.reference_id, r.venue_state, r.scope, r.match_type,
+        r.home_team, r.away_team, r.requested_by_name, r.requested_by, r.requesting_club_name]
+        .filter(Boolean).join(' ').toLowerCase().includes(f.search);
+    });
+  }
+  return list;
+}
+
+/* ── Expansion of club requests that embed player requests ── */
+function expandRequests(rows) {
+  const serverExpanded = new Set(rows.filter(function (r) { return r && r.parent_request_id; })
+    .map(function (r) { return text(r.parent_request_id); }));
+  const out = [];
+
+  rows.forEach(function (parent) {
+    let players = parent.player_requests || parent.playerRequests || parent.player_stats_requests || parent.selected_player_requests || [];
+    if (!Array.isArray(players)) players = [];
+    if (!players.length && Array.isArray(parent.players)) players = parent.players;
+    if (!players.length && Array.isArray(parent.player_ids)) players = parent.player_ids.map(function (pid) { return { player_id: pid }; });
+    if (!players.length && Array.isArray(parent.selected_players)) players = parent.selected_players;
+
+    const isClub = !isPlayerRequest(parent);
+    const tracking = text(parent.tracking_type || parent.trackingType).toLowerCase();
+    const includeClub = isClub && (tracking === 'club_only' || tracking === 'club_and_players' || tracking === '' || parent.club_tracking === true || parent.club_stats === true);
+    const parentName = requesterName(parent);
+    const parentRid = canonicalRid(parent);
+
+    if (isClub && players.length && !serverExpanded.has(parentRid) && (tracking === 'club_and_players' || tracking === '')) {
+      if (includeClub) {
+        out.push(Object.assign({}, parent, { requested_by_name: parentName, requested_by_type: 'club', _club_request_parent: true, _display_kind: 'club' }));
+      }
+      players.forEach(function (po, idx) {
+        const child = (po && typeof po === 'object') ? po : { player_id: po };
+        const childId = child.request_id || child._id || child.reference_id || '';
+        const virtualId = childId || String(parentRid || parent.reference_id || ('club-request-' + idx)) + '::player::' + String(child.player_id || child.id || idx);
+        const serial = String(child.player_serial || String(idx + 1).padStart(2, '0')).padStart(2, '0');
+        const clubRef = parent.club_reference_id || parent.reference_id || parentRid;
+        out.push(Object.assign({}, parent, child, {
+          request_id: virtualId,
+          reference_id: child.reference_id || String(clubRef) + '-' + serial,
+          club_reference_id: clubRef,
+          player_serial: serial,
+          player_id: child.player_id || child.id || child.playerId || child.player_id_value || '',
+          player_name: child.player_name || child.name || child.full_name || child.playerName || child.player_id || 'Player ' + (idx + 1),
+          jersey_number: child.jersey_number || child.jersey || parent.jersey_number,
+          player_represents: child.player_represents || child.represents || parent.player_represents,
+          heatmap: child.heatmap !== undefined ? child.heatmap : (parent.heatmap || false),
+          requested_by_name: parentName,
+          requested_by_type: 'club',
+          _club_request_parent_id: parentRid,
+          _display_kind: 'player',
+          action_request_id: childId || parentRid
+        }));
+      });
+    } else {
+      out.push(Object.assign({}, parent, {
+        requested_by_name: parent.requested_by_name || parent.requested_by || requesterName(parent),
+        requested_by_type: parent.requested_by_type || parent.requester_type || requesterType(parent)
+      }));
+    }
+  });
+
+  const seen = new Set();
+  return out.filter(function (r) {
+    const k = [canonicalRid(r), r.action_request_id || '', r.player_id || '', r._display_kind || '', r.club_id || ''].join('|');
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+/* ── Grouping: fixture folder → requesting club folder → request ── */
+function groupRows(rows) {
+  const fixtures = new Map();
+  const unmatched = [];
+  rows.forEach(function (r) {
+    const info = fixtureInfo(r);
+    if (!info.key) { unmatched.push(r); return; }
+    if (!fixtures.has(info.key)) fixtures.set(info.key, { key: info.key, info: info, clubs: new Map(), count: 0 });
+    const fx = fixtures.get(info.key);
+    fx.count++;
+    const name = requesterName(r);
+    const clubId = text(r.club_id);
+    const clubKey = info.key + '|' + name.toLowerCase() + '|' + clubId;
+    if (!fx.clubs.has(clubKey)) fx.clubs.set(clubKey, { key: clubKey, name: name, rows: [] });
+    fx.clubs.get(clubKey).rows.push(r);
+  });
+  return {
+    fixtures: Array.from(fixtures.values()).map(function (fx) {
+      return { key: fx.key, info: fx.info, count: fx.count, clubs: Array.from(fx.clubs.values()) };
+    }),
+    unmatched: unmatched
+  };
+}
+
+/* ═══════════════════════════════════════════════════════════
+   PRESENTATION PRIMITIVES
+   ═══════════════════════════════════════════════════════════ */
+function statusBadgeClass(st) {
+  return st === 'completed' ? 'badge-active' : st === 'assigned' ? 'badge-info' : st === 'rejected' ? 'badge-danger' : 'badge-warning';
+}
+
+function StatusBadge({ status, mini, upper }) {
+  return h('span', { className: 'badge ' + statusBadgeClass(status) + (mini ? ' badge-xs' : '') }, upper ? status.toUpperCase() : status);
+}
+
+function EntityBadge({ player, mini }) {
+  return player
+    ? h('span', { className: 'badge badge-player' + (mini ? ' badge-xs' : '') }, h('i', { className: 'fas fa-running' }), mini ? 'PLAYER' : 'PLAYER REQUEST')
+    : h('span', { className: 'badge badge-club' + (mini ? ' badge-xs' : '') }, h('i', { className: 'fas fa-shield-alt' }), mini ? 'CLUB' : 'CLUB REQUEST');
+}
+
+function Chip({ label, value, variant, detail }) {
+  const empty = value === undefined || value === null || value === '';
+  return h('div', { className: (detail ? 'rd-chip' : 'sreq-chip') + (variant ? ' ' + variant : '') },
+    h('div', { className: 'rdlbl' }, label),
+    h('div', { className: 'rdval' }, empty ? '—' : value));
+}
+
+function Modal({ open, title, icon, iconColor, maxWidth, onClose, children }) {
+  useEffect(function () {
+    if (!open) return undefined;
+    function onKey(e) { if (e.key === 'Escape') onClose(); }
+    document.addEventListener('keydown', onKey);
+    return function () { document.removeEventListener('keydown', onKey); };
+  }, [open, onClose]);
+  return h('div', {
+    className: 'modal-overlay' + (open ? ' open' : ''),
+    onClick: function (e) { if (e.target === e.currentTarget) onClose(); }
+  },
+    h('div', { className: 'modal-box', style: maxWidth ? 'max-width:' + maxWidth + ';max-height:85vh;overflow-y:auto' : '' },
+      open ? h(Fragment, null,
+        h('div', { className: 'modal-header' },
+          h('div', { className: 'modal-title' }, icon ? h('i', { className: 'fas ' + icon, style: 'color:' + iconColor }) : null, title),
+          h('button', { className: 'modal-close', type: 'button', 'aria-label': 'Close', onClick: onClose }, '×')),
+        children) : null));
+}
+
+function SearchSelect({ options, selectedLabel, placeholder, disabled, minWidth, onSelect, onClear }) {
+  const [query, setQuery] = useState(null);
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useClickOutside(ref, function () { setOpen(false); setQuery(null); });
+  const needle = (query || '').toLowerCase();
+  const shown = open ? options.filter(function (o) { return o.label.toLowerCase().includes(needle); }).slice(0, 60) : [];
+  return h('div', { className: 'ss-wrap', style: 'min-width:' + minWidth, ref: ref },
+    h('input', {
+      className: 'search-input',
+      style: 'width:100%',
+      placeholder: placeholder,
+      disabled: disabled,
+      autoComplete: 'off',
+      value: query !== null ? query : (selectedLabel || ''),
+      onFocus: function () { setQuery(''); setOpen(true); },
+      onInput: function (e) {
+        setQuery(e.target.value);
+        if (selectedLabel) onClear();
+        setOpen(true);
+      }
+    }),
+    shown.length ? h('div', { className: 'smart-select-results' }, shown.map(function (o) {
+      return h('div', {
+        key: o.value,
+        className: 'smart-select-item',
+        onMouseDown: function (e) {
+          e.preventDefault();
+          setQuery(null);
+          setOpen(false);
+          onSelect(o);
+        }
+      }, o.label, o.hint ? h('small', null, o.hint) : null);
+    })) : null);
+}
+
+function LocationFilters({ value, onChange }) {
+  const countries = useCountries();
+  const states = useGeoList(
+    value.country ? ENDPOINTS.countries + '/' + encodeURIComponent(value.country.toUpperCase()) + '/regions' : '',
+    'regions', ['name', 'state', 'region'], 'region_label', 'State / Region');
+  const lgas = useGeoList(
+    value.country && value.state ? ENDPOINTS.countries + '/' + encodeURIComponent(value.country.toUpperCase()) + '/regions/' + encodeURIComponent(value.state) + '/subregions' : '',
+    'subregions', ['name', 'lga', 'subregion'], 'subregion_label', 'LGA / Local Area');
+
+  return h(Fragment, null,
+    h(SearchSelect, {
+      minWidth: '130px',
+      placeholder: 'Search country…',
+      options: countries.map(function (c) { return { value: c.code, label: c.name, hint: c.code }; }),
+      selectedLabel: value.countryName,
+      onSelect: function (o) { onChange({ country: o.value, countryName: o.label, state: '', lga: '' }); },
+      onClear: function () { onChange({ country: '', countryName: '', state: '', lga: '' }); }
+    }),
+    h(SearchSelect, {
+      minWidth: '140px',
+      placeholder: states.loading ? 'Loading…' : 'Select ' + String(states.label).toLowerCase() + '…',
+      disabled: !value.country || states.loading,
+      options: states.items.map(function (x) { return { value: x, label: x }; }),
+      selectedLabel: value.state,
+      onSelect: function (o) { onChange({ state: o.value, lga: '' }); },
+      onClear: function () { onChange({ state: '', lga: '' }); }
+    }),
+    h(SearchSelect, {
+      minWidth: '140px',
+      placeholder: lgas.loading ? 'Loading…' : 'Search ' + String(lgas.label).toLowerCase() + '…',
+      disabled: !value.state || lgas.loading,
+      options: lgas.items.map(function (x) { return { value: x, label: x }; }),
+      selectedLabel: value.lga,
+      onSelect: function (o) { onChange({ lga: o.value }); },
+      onClear: function () { onChange({ lga: '' }); }
+    }));
+}
+
+/* ═══════════════════════════════════════════════════════════
+   REQUEST CARD / DETAILS FIELDS
+   ═══════════════════════════════════════════════════════════ */
+function buildFields(r, mode, countries) {
+  const player = isPlayerRequest(r);
+  const st = normalizeStatus(r);
+  const fields = [];
+  const missing = 'Not Provided';
+  function add(label, value, variant) {
+    const empty = value === undefined || value === null || value === '' || value === '—';
+    fields.push({ label: label, value: empty ? missing : value, variant: variant });
+  }
+  function words(label, value) { add(label, properCase(spaced(value))); }
+  const country = text(r.venue_country || r.country);
+  const known = (countries || []).find(function (c) {
+    return c.name.toLowerCase() === country.toLowerCase() || c.code.toLowerCase() === country.toLowerCase();
+  });
+  const personnel = function (name, id) {
+    const shown = properCase(name) || text(id);
+    return h('span', { className: shown ? 'text-success' : 'text-muted' }, shown || 'Not Assigned');
+  };
+
+  add('Reference ID', h('span', { className: 'ref-text' }, text(r.reference_id || r.request_id || r._id) || missing), 'chip-ref');
+  add('Match ID', text(r.match_id));
+  add('Parent Request ID', text(r.parent_reference_id || r.club_request_reference_id) || 'Not Applicable');
+  add(player ? 'Player ID' : 'Club ID', text(player ? r.player_id : r.club_id));
+  words(player ? 'Player Name' : 'Club Name', player ? r.player_name : r.club_name);
+  if (mode === 'card') add('Status', h(StatusBadge, { status: st, mini: true, upper: true }));
+  add('Requested By', h('span', { className: 'sreq-origin origin-tag' }, properCase(requesterName(r))));
+  words('Submitted By', r.submitted_by_role || r.requested_by_type || r.requester_type);
+  add('Match Date', formatDate(r.match_date || r.event_date));
+  add('Match Time', text(r.match_time));
+  add('Match Timezone', text(r.match_timezone));
+  words('Match Type', r.match_type);
+  words('Home Team', r.home_team || r.homeTeam);
+  words('Away Team', r.away_team || r.awayTeam);
+  words('Club Role', r.club_role);
+  words('Jersey Color', r.jersey_color);
+  words('Tracking Type', r.tracking_type);
+  if (player) {
+    words('Player Position', r.player_position);
+    words('Player Category', r.player_category);
+    add('Jersey Number', text(r.jersey_number));
+    words('Represents', r.player_represents || r.club_name);
+  }
+  if (r.not_tracked_reason) add('Not Tracked Reason', text(r.not_tracked_reason));
+  if (r.not_tracked_evidence) add('Location Check', text(r.not_tracked_evidence));
+  if (r.token_review_required) add('Token Settlement', 'Part Unassigned At Kickoff, Review Refund');
+  else if (r.awaiting_players) add('Token Settlement', 'Awaiting Player Stats');
+  add('Heatmap', r.heatmap === true || r.heatmap === 'true' ? 'Yes' : 'No');
+  words('Venue', r.venue_name);
+  words('Venue Address', r.venue_detailed_address || r.venue_address || r.venue || r.stadium);
+  words('Venue State', r.venue_state || r.state);
+  words('Venue LGA', r.venue_lga);
+  words('Venue City', r.venue_city);
+  words('Country', known ? known.name : country);
+  add('Country Code', text(r.venue_country_code || (known && known.code)).toUpperCase());
+  add('Contact Phone', text(r.contact_phone));
+  add('Assigned DCO', personnel(r.assigned_dco_name || r.assigned_scout_name, r.assigned_dco_id));
+  add('Assigned Supervisor', personnel(r.assigned_supervisor_name, r.assigned_supervisor_id));
+  add('Submitted', formatDateTime(r.created_at || r.submitted_at));
+  return fields;
+}
+
+function RequestActions({ request, onAssign, onComplete, onReject, onView, onResolve }) {
+  const st = normalizeStatus(request);
+  // A flagged request can only be settled through the token review.
+  if (request.token_review_required) {
+    return h('div', { className: 'gap-sm' },
+      h('button', { className: 'btn btn-sm btn-primary', type: 'button', onClick: function () { onResolve(request); } },
+        h('i', { className: 'fas fa-coins' }), ' Resolve tokens'),
+      onView ? h('button', { className: 'btn btn-sm btn-ghost', type: 'button', onClick: function () { onView(request); } },
+        h('i', { className: 'fas fa-eye' }), ' View Details') : null);
+  }
+  if (request.parent_under_review) {
+    return h('div', { className: 'gap-sm' },
+      h('span', { className: 'text-sm text-muted' }, 'Resolve tokens on the club request first.'),
+      onView ? h('button', { className: 'btn btn-sm btn-ghost', type: 'button', onClick: function () { onView(request); } },
+        h('i', { className: 'fas fa-eye' }), ' View Details') : null);
+  }
+  const open = st === 'pending' || st === 'assigned';
+  // A player inside a club + players request is refunded through the club row.
+  const rejectable = !request._embedded_player_request || request.source === 'match_centre'
+    || text(request.tracking_type).toLowerCase() === 'player_only';
+  return h('div', { className: 'gap-sm' },
+    st === 'pending' ? h('button', { className: 'btn btn-sm btn-primary', type: 'button', onClick: function () { onAssign(request); } },
+      h('i', { className: 'fas fa-user-plus' }), ' Assign DCO / Supervisor') : null,
+    open ? h('button', { className: 'btn btn-sm btn-success', type: 'button', onClick: function () { onComplete(request); } },
+      h('i', { className: 'fas fa-check' }), ' Mark Complete') : null,
+    open && rejectable ? h('button', { className: 'btn btn-sm btn-danger', type: 'button', onClick: function () { onReject(request); } },
+      h('i', { className: 'fas fa-times' }), ' Reject') : null,
+    onView ? h('button', { className: 'btn btn-sm btn-ghost', type: 'button', onClick: function () { onView(request); } },
+      h('i', { className: 'fas fa-eye' }), ' View Details') : null);
+}
+
+function RequestCard({ request, expanded, onToggle, handlers, selected, onSelect, countries }) {
+  const rid = canonicalRid(request);
+  const st = normalizeStatus(request);
+  const player = isPlayerRequest(request);
+  const refId = text(request.reference_id || request.request_id || request._id) || '—';
+  const name = properCase(player ? (request.player_name || request.player_id || 'Unknown Player') : (request.club_name || request.club_id || 'Unknown Club'));
+  const notes = properCase(request.notes || request.additional_notes || request.additionalNotes);
+
+  return h('div', { className: 'sreq-card' + (st === 'completed' ? ' s-completed' : st === 'assigned' ? ' s-assigned' : st === 'rejected' ? ' s-rejected' : '') },
+    h('div', { className: 'sreq-card-hdr', onClick: function () { onToggle(rid); } },
+      h('div', { className: 'sreq-card-hdr-left' },
+        player && st === 'pending' && !request.token_review_required && !request.parent_under_review && actionRid(request) ? h('input', {
+          type: 'checkbox', checked: !!selected, title: 'Select player request for bulk assignment',
+          onClick: function (e) { e.stopPropagation(); },
+          onChange: function (e) { if (onSelect) onSelect(request, e.target.checked); }
+        }) : null,
+        h(EntityBadge, { player: player, mini: true }),
+        h(StatusBadge, { status: st }),
+        h('span', { style: 'font-weight:700;font-size:.85rem;color:var(--text)' }, name),
+        h('span', { className: 'mono text-muted', style: 'font-size:.68rem' }, refId.slice(-12))),
+      h('div', { className: 'sreq-card-hdr-right' },
+        h('span', { className: 'text-muted text-sm' }, formatDate(request.match_date || request.event_date || request.created_at)),
+        h('i', { className: 'fas fa-chevron-down sreq-expand-btn' + (expanded ? ' open' : '') }))),
+    h('div', { className: 'sreq-card-body' + (expanded ? ' open' : '') },
+      expanded ? h(Fragment, null,
+        h('div', { className: 'sreq-detail-grid' }, buildFields(request, 'card', countries).map(function (f) {
+          return h(Chip, { key: f.label, label: f.label, value: f.value, variant: f.variant });
+        })),
+        notes ? h('div', { className: 'sreq-notes-block' },
+          h('div', { className: 'rdlbl' }, h('i', { className: 'fas fa-sticky-note', style: 'margin-right:3px' }), 'Notes'),
+          h('div', { className: 'rdval' }, notes)) : null,
+        h(RequestActions, {
+          request: request,
+          onAssign: handlers.assign,
+          onComplete: handlers.complete,
+          onReject: handlers.reject,
+          onResolve: handlers.resolve,
+          onView: handlers.view
+        })) : null));
+}
+
+/* ═══════════════════════════════════════════════════════════
+   FOLDERS
+   ═══════════════════════════════════════════════════════════ */
+function ClubFolder({ club, collapsed, onToggle, renderCard }) {
+  const open = !collapsed.has(club.key);
+  const players = club.rows.filter(isPlayerRequest).length;
+  const clubs = club.rows.length - players;
+  const parts = [];
+  if (clubs) parts.push(plural(clubs, 'club request'));
+  if (players) parts.push(plural(players, 'player request'));
+  return h('div', { className: 'sreq-club-folder' },
+    h('div', { className: 'sreq-club-hdr', onClick: function () { onToggle(club.key); } },
+      h('div', { className: 'sreq-club-icon' }, h('i', { className: 'fas fa-shield-halved' })),
+      h('div', { className: 'sreq-club-main' },
+        h('div', { className: 'sreq-club-name' }, properCase(club.name)),
+        h('div', { className: 'sreq-club-sub' }, parts.join(' · '))),
+      h('span', { className: 'badge badge-club' }, club.rows.length),
+      h('i', { className: 'fas fa-chevron-down sreq-club-chevron' + (open ? ' open' : '') })),
+    h('div', { className: 'sreq-club-body' + (open ? ' open' : '') }, open ? club.rows.map(renderCard) : null));
+}
+
+function FixtureFolder({ fixture, collapsedFolders, collapsedClubs, onToggleFolder, onToggleClub, renderCard }) {
+  const open = !collapsedFolders.has(fixture.key);
+  const info = fixture.info;
+  return h('section', { className: 'sreq-folder' },
+    h('div', { className: 'sreq-folder-hdr', onClick: function () { onToggleFolder(fixture.key); } },
+      h('div', { className: 'sreq-folder-icon' }, h('i', { className: 'fas fa-folder-open' })),
+      h('div', { className: 'sreq-folder-main' },
+        h('div', { className: 'sreq-folder-title' }, properCase(info.home), ' ', h('span', { className: 'vs' }, 'vs'), ' ', properCase(info.away)),
+        h('div', { className: 'sreq-folder-meta' },
+          h('span', null, h('i', { className: 'fas fa-calendar' }), info.date ? formatDate(info.date) : 'Date pending'),
+          h('span', null, h('i', { className: 'fas fa-clock' }), info.time || 'Time pending'),
+          info.venue ? h('span', null, h('i', { className: 'fas fa-location-dot' }), properCase(info.venue)) : null)),
+      h('div', { className: 'sreq-folder-count' },
+        h('span', { className: 'badge badge-info' }, plural(fixture.count, 'request')),
+        h('i', { className: 'fas fa-chevron-down sreq-folder-chevron' + (open ? ' open' : '') }))),
+    h('div', { className: 'sreq-folder-body' + (open ? ' open' : '') }, open ? fixture.clubs.map(function (club) {
+      return h(ClubFolder, { key: club.key, club: club, collapsed: collapsedClubs, onToggle: onToggleClub, renderCard: renderCard });
+    }) : null));
+}
+
+/* ═══════════════════════════════════════════════════════════
+   MODALS
+   ═══════════════════════════════════════════════════════════ */
+function DetailsModal({ request, onClose, handlers, countries }) {
+  const open = !!request;
+  const player = request ? isPlayerRequest(request) : false;
+  const st = request ? normalizeStatus(request) : 'pending';
+  const notes = request ? properCase(request.notes || request.additional_notes || request.additionalNotes) : '';
+  const name = request ? properCase(player ? (request.player_name || request.player_id || 'Unknown Player') : (request.club_name || request.club_id || 'Unknown Club')) : '';
+
+  return h(Modal, { open: open, title: 'Request Details', icon: 'fa-file-alt', iconColor: 'var(--gold)', maxWidth: '640px', onClose: onClose },
+    request ? h(Fragment, null,
+      h('div', { className: 'gap-sm', style: 'margin-bottom:.75rem' },
+        h(EntityBadge, { player: player }),
+        h(StatusBadge, { status: st, upper: true }),
+        h('span', { style: 'font-weight:700;font-size:.9rem;color:var(--text)' }, name)),
+      h('div', { className: 'rd-grid' }, buildFields(request, 'detail', countries).map(function (f) {
+        return h(Chip, { key: f.label, label: f.label, value: f.value, variant: f.variant, detail: true });
+      })),
+      notes ? h('div', { className: 'rd-notes' },
+        h('div', { className: 'rdlbl' }, h('i', { className: 'fas fa-sticky-note', style: 'margin-right:3px' }), 'Additional Notes'),
+        h('div', { className: 'rdval' }, notes)) : null,
+      h('div', { style: 'margin-top:1rem' }, h(RequestActions, {
+        request: request,
+        onAssign: handlers.assign,
+        onComplete: handlers.complete,
+        onReject: handlers.reject,
+        onResolve: handlers.resolve
+      }))) : null);
+}
+
+function RejectModal({ rid, onClose, onDone }) {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(function () { setReason(''); setBusy(false); }, [rid]);
+
+  async function submit() {
+    if (!rid) { toast('No request selected', 'warn'); return; }
+    setBusy(true);
+    try {
+      await api('POST', ENDPOINTS.statsRequests.replace('/all', '') + '/' + encodeURIComponent(rid) + '/reject', { reason: reason });
+      toast('Request rejected', 'info');
+      onDone();
+    } catch (e) {
+      toast('Error: ' + e.message, 'error');
+      setBusy(false);
+    }
+  }
+
+  return h(Modal, { open: !!rid, title: 'Reject Request', icon: 'fa-times-circle', iconColor: 'var(--danger)', onClose: onClose },
+    h('div', { className: 'form-group' },
+      h('label', { className: 'form-label', htmlFor: 'reject-reason' }, 'Reason for Rejection'),
+      h('textarea', {
+        className: 'form-control', id: 'reject-reason', rows: 3, value: reason,
+        placeholder: 'Enter reason for rejecting this request…',
+        onInput: function (e) { setReason(e.target.value); }
+      })),
+    h('div', { className: 'gap-sm' },
+      h('button', { className: 'btn btn-danger', type: 'button', disabled: busy, onClick: submit }, h('i', { className: 'fas fa-times' }), ' Reject Request'),
+      h('button', { className: 'btn btn-ghost', type: 'button', onClick: onClose }, 'Cancel')));
+}
+
+function ResolveTokensModal({ request, onClose, onDone }) {
+  const [amounts, setAmounts] = useState({});
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(function () { setAmounts({}); setReason(''); setBusy(false); }, [request]);
+  const holders = Object.entries((request && request.token_review_holders) || {});
+
+  async function submit() {
+    const refund = {};
+    for (const [club, reserved] of holders) {
+      const value = Number(amounts[club]);
+      if (amounts[club] === undefined || amounts[club] === '' || !Number.isInteger(value) || value < 0 || value > reserved) {
+        toast('Enter a whole number from 0 to ' + reserved + ' for every club.', 'warn');
+        return;
+      }
+      refund[club] = value;
+    }
+    setBusy(true);
+    try {
+      await api('POST', ENDPOINTS.statsRequests.replace('/all', '') + '/' + encodeURIComponent(actionRid(request)) + '/resolve-tokens', { refund: refund, reason: reason });
+      toast('Tokens settled', 'success');
+      onDone();
+    } catch (e) {
+      toast('Error: ' + e.message, 'error');
+      setBusy(false);
+    }
+  }
+
+  return h(Modal, { open: !!request, title: 'Resolve tokens', icon: 'fa-coins', iconColor: 'var(--gold)', onClose: onClose },
+    h('p', { className: 'text-sm text-muted' }, 'Enter how many reserved tokens to return. The rest are counted as used, and the request is marked completed.'),
+    holders.length ? holders.map(function (entry) {
+      const club = entry[0], reserved = entry[1];
+      const name = club === text(request.club_id) && request.club_name ? request.club_name : club;
+      return h('div', { className: 'form-group', key: club },
+        h('label', { className: 'form-label', htmlFor: 'refund-' + club }, 'Refund to ' + name + ' (' + reserved + ' reserved)'),
+        h('input', {
+          className: 'form-control', id: 'refund-' + club, type: 'number', min: 0, max: reserved, step: 1,
+          value: amounts[club] === undefined ? '' : amounts[club],
+          onInput: function (e) { setAmounts(Object.assign({}, amounts, { [club]: e.target.value })); }
+        }));
+    }) : h('p', { className: 'text-sm text-danger' }, 'No reserved tokens were found on this request. Refresh and try again.'),
+    h('div', { className: 'form-group' },
+      h('label', { className: 'form-label', htmlFor: 'refund-reason' }, 'Reason (optional)'),
+      h('textarea', { className: 'form-control', id: 'refund-reason', rows: 2, value: reason, onInput: function (e) { setReason(e.target.value); } })),
+    h('div', { className: 'gap-sm' },
+      h('button', { className: 'btn btn-primary', type: 'button', disabled: busy || !holders.length, onClick: submit }, h('i', { className: 'fas fa-check' }), ' Settle tokens'),
+      h('button', { className: 'btn btn-ghost', type: 'button', onClick: onClose }, 'Cancel')));
+}
+
+function scoutOption(s, idKeys) {
+  const first = text(s.firstName), last = text(s.lastName);
+  return {
+    id: text(pick(s, idKeys)),
+    name: text(s.name || s.full_name || (first + ' ' + last).trim()) || '—',
+    sub: [text(s.tier || s.dco_tier), text(s.state || s.venue_state)].filter(Boolean).join(' · '),
+    conflict: text(s.conflict_reason)
+  };
+}
+
+function markConflicts(dcos, assignedRows, req) {
+  const targetMatchId = text(req.match_id || req.matchId);
+  const targetDate = text(req.match_date || req.event_date).slice(0, 10);
+  const targetHome = text(req.home_team || req.homeTeam).toLowerCase();
+  const targetAway = text(req.away_team || req.awayTeam).toLowerCase();
+  const targetEntity = isPlayerRequest(req) ? 'player' : 'club';
+  const closed = ['declined', 'rejected', 'cancelled'];
+
+  function sameFixture(a) {
+    const aid = text(a.match_id || a.matchId);
+    if (targetMatchId && aid) return targetMatchId === aid;
+    const date = text(a.match_date || a.event_date).slice(0, 10);
+    const home = text(a.home_team || a.homeTeam).toLowerCase();
+    const away = text(a.away_team || a.awayTeam).toLowerCase();
+    return !!(targetDate && date === targetDate && ((home === targetHome && away === targetAway) || (home === targetAway && away === targetHome)));
+  }
+
+  return dcos.map(function (dco) {
+    const did = text(dco.dco_id || dco.user_id || dco._id);
+    const clash = did && assignedRows.find(function (a) {
+      const assigned = text(a.assignee_id || a.assigned_dco_id);
+      const entity = text(a.entity_type || a.request_type || 'club').toLowerCase();
+      return assigned === did && sameFixture(a) && entity !== targetEntity && closed.indexOf(text(a.status).toLowerCase()) < 0;
+    });
+    return clash
+      ? Object.assign({}, dco, { conflict_reason: targetEntity === 'player' ? 'Already assigned to this match’s club request' : 'Already assigned to a player in this match' })
+      : dco;
+  });
+}
+
+const OVERLAP_MS = 3.5 * 3600 * 1000;
+const MAX_PLAYERS_PER_DCO = 3;
+
+function matchKey(r) { return fixtureInfo(r).key || canonicalRid(r); }
+function matchDay(r) { return text(r.match_date || r.event_date).slice(0, 10); }
+function kickoffMs(r) { return Date.parse(matchDay(r) + 'T' + (text(r.match_time) || '00:00').slice(0, 5)); }
+
+/* Rules that depend on the other rows in the popup; the server enforces them again. */
+function dcoBlock(person, row, rows, picks) {
+  if (person.conflict) return person.conflict;
+  const others = rows.filter(function (o) {
+    return actionRid(o) !== actionRid(row) && (picks[actionRid(o)] || {}).dco === person.id;
+  });
+  if (others.filter(function (o) { return matchDay(o) === matchDay(row); }).length >= MAX_PLAYERS_PER_DCO) return 'Max 3 players reached';
+  if (others.some(function (o) { return matchKey(o) !== matchKey(row) && Math.abs(kickoffMs(o) - kickoffMs(row)) < OVERLAP_MS; })) return 'Match overlap (< 3h30)';
+  return '';
+}
+
+function scoutQuery(r) {
+  const params = new URLSearchParams({ country: text(r.venue_country || r.country), limit: 50 });
+  [['state', r.venue_state || r.state], ['lga', r.venue_lga], ['match_date', matchDay(r)], ['match_time', r.match_time], ['match_id', r.match_id]]
+    .forEach(function (pair) { if (text(pair[1])) params.set(pair[0], text(pair[1])); });
+  return ENDPOINTS.availableScouts + '?' + params;
+}
+
+function PersonSelect({ label, people, value, blocked, onChange }) {
+  return h('label', { className: 'assign-field' },
+    h('span', { className: 'rdlbl' }, label),
+    h('select', { className: 'form-control', value: value || '', onChange: function (e) { onChange(e.target.value); } },
+      h('option', { value: '' }, people.length ? 'Not Selected' : 'None Available In This Area'),
+      people.map(function (p) {
+        const reason = blocked(p);
+        return h('option', { key: p.id, value: p.id, disabled: !!reason && p.id !== value },
+          properCase(p.name) + (p.sub ? ' (' + p.sub + ')' : '') + (reason ? ' · ' + reason : ''));
+      })));
+}
+
+function AssignModal({ request, onClose, onDone, onRemove }) {
+  const bulk = Array.isArray(request);
+  const rows = bulk ? request : (request ? [request] : []);
+  const signature = rows.map(actionRid).join('|');
+  const [lists, setLists] = useState({ loading: true, error: '', byMatch: {} });
+  const [picks, setPicks] = useState({});
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(function () { setPicks({}); setNotes(''); setBusy(false); }, [!request]);
+
+  useEffect(function () {
+    if (!rows.length) return undefined;
+    let alive = true;
+    setLists({ loading: true, error: '', byMatch: {} });
+    const sample = {};
+    rows.forEach(function (r) { sample[matchKey(r)] = r; });
+    const assignedPromise = api('GET', ENDPOINTS.scoutAssignments)
+      .then(function (d) { return d.assignments || d.results || []; })
+      .catch(function () { return []; });
+    Promise.all(Object.keys(sample).map(async function (key) {
+      const r = sample[key], url = scoutQuery(r);
+      const res = await Promise.all([api('GET', url + '&role=dco'), api('GET', url + '&role=supervisor'), assignedPromise]);
+      return [key, {
+        dcos: markConflicts(res[0].dcos || res[0].users || [], res[2], r).map(function (d) {
+          return Object.assign(scoutOption(d, ['dco_id', 'user_id', '_id']), { supervisorId: text(d.supervisor_id) });
+        }),
+        supervisors: (res[1].supervisors || res[1].users || []).map(function (s) { return scoutOption(s, ['supervisor_id', 'user_id', '_id']); })
+      }];
+    })).then(function (entries) {
+      if (alive) setLists({ loading: false, error: '', byMatch: Object.fromEntries(entries) });
+    }).catch(function (e) {
+      if (alive) setLists({ loading: false, error: e.message, byMatch: {} });
+    });
+    return function () { alive = false; };
+  }, [signature, retry]);
+
+  function pickOf(r, all) { return (all || picks)[actionRid(r)] || { dco: '', supervisor: '' }; }
+  function listOf(r) { return lists.byMatch[matchKey(r)] || { dcos: [], supervisors: [] }; }
+
+  // The DCO comes first; the supervisor is then bound to that DCO for this player.
+  function choose(all, row, role, id) {
+    const next = Object.assign({}, pickOf(row, all));
+    next[role] = id;
+    if (role === 'dco') {
+      next.supervisor = '';
+      if (id) {
+        const free = function (sid) { return listOf(row).supervisors.some(function (s) { return s.id === sid && !s.conflict; }); };
+        const twin = rows.find(function (o) {
+          return actionRid(o) !== actionRid(row) && matchKey(o) === matchKey(row) && pickOf(o, all).dco === id && pickOf(o, all).supervisor;
+        });
+        const dco = listOf(row).dcos.find(function (d) { return d.id === id; });
+        next.supervisor = twin ? pickOf(twin, all).supervisor
+          : [text(row.assigned_supervisor_id), dco && dco.supervisorId].find(function (sid) { return sid && free(sid); }) || '';
+      }
+    }
+    return Object.assign({}, all, { [actionRid(row)]: next });
+  }
+
+  function applyToAll(role, id) {
+    if (!id) return;
+    let next = picks, skipped = 0;
+    rows.forEach(function (r) {
+      const person = listOf(r)[role === 'dco' ? 'dcos' : 'supervisors'].find(function (p) { return p.id === id; });
+      if (role === 'supervisor' && !pickOf(r, next).dco) return;
+      const reason = !person ? 'unavailable' : role === 'dco' ? dcoBlock(person, r, rows, next) : person.conflict;
+      if (reason) skipped++; else next = choose(next, r, role, id);
+    });
+    setPicks(next);
+    if (skipped) toast(plural(skipped, 'player') + ' could not take that ' + (role === 'dco' ? 'DCO' : 'supervisor') + '. Choose someone else for them.', 'warn');
+  }
+
+  function everyone(role) {
+    const seen = new Map();
+    Object.values(lists.byMatch).forEach(function (l) { l[role].forEach(function (p) { if (!seen.has(p.id)) seen.set(p.id, Object.assign({}, p, { conflict: '' })); }); });
+    return Array.from(seen.values());
+  }
+
+  const unfilled = rows.filter(function (r) { const p = pickOf(r); return !p.dco; }).length;
+  const clash = rows.some(function (r) {
+    const p = pickOf(r);
+    return p.dco && p.supervisor && rows.some(function (o) {
+      const q = pickOf(o);
+      return q.dco === p.dco && matchKey(o) === matchKey(r) && q.supervisor && q.supervisor !== p.supervisor;
+    });
+  });
+
+  async function submit() {
+    if (unfilled) { toast('Choose a DCO for every player, or remove the player.', 'warn'); return; }
+    setBusy(true);
+    const items = rows.map(function (r) {
+      const p = pickOf(r);
+      return { request_id: actionRid(r), dco_id: p.dco, supervisor_id: p.supervisor };
+    });
+    try {
+      if (items.length > 1) {
+        await api('POST', '/api/admin/stats-requests/bulk-assign', { assignments: items, notes: notes });
+      } else {
+        await api('POST', ENDPOINTS.statsRequests.replace('/all', '') + '/' + encodeURIComponent(items[0].request_id) + '/assign', {
+          assignee_id: items[0].dco_id || undefined, supervisor_id: items[0].supervisor_id || undefined, notes: notes
+        });
+      }
+      toast(items.length > 1 ? items.length + ' requests saved' : 'Assignment saved', 'success');
+      onDone();
+    } catch (e) {
+      toast('Error: ' + e.message, 'error');
+      setBusy(false);
+      setRetry(function (n) { return n + 1; });
+    }
+  }
+
+  const title = rows.length > 1 ? 'Assign ' + rows.length + ' Selected Requests' : 'Assign DCO / Supervisor';
+  return h(Modal, { open: rows.length > 0, title: title, icon: 'fa-user-plus', iconColor: 'var(--gold)', maxWidth: '680px', onClose: onClose },
+    lists.loading ? h('div', { className: 'loading' }, 'Loading DCOs And Supervisors…')
+      : lists.error ? h('div', null,
+        h('p', { className: 'text-sm text-danger' }, 'Could not load DCOs and supervisors: ' + lists.error),
+        h('button', { className: 'btn btn-sm btn-ghost', type: 'button', onClick: function () { setRetry(retry + 1); } }, 'Try Again'))
+        : h(Fragment, null,
+          rows.length > 1 ? h('div', { className: 'assign-row assign-all' },
+            h('div', { className: 'assign-head' }, h('strong', null, 'Apply To All Selected')),
+            h('div', { className: 'assign-pair' },
+              h(PersonSelect, { label: 'DCO', people: everyone('dcos'), value: '', blocked: function () { return ''; }, onChange: function (id) { applyToAll('dco', id); } }),
+              unfilled ? null : h(PersonSelect, { label: 'Supervisor', people: everyone('supervisors'), value: '', blocked: function () { return ''; }, onChange: function (id) { applyToAll('supervisor', id); } }))) : null,
+          rows.map(function (r) {
+            const rid = actionRid(r), p = pickOf(r), info = fixtureInfo(r), l = listOf(r);
+            return h('div', { className: 'assign-row', key: rid },
+              h('div', { className: 'assign-head' },
+                h('div', null,
+                  h('strong', null, properCase(isPlayerRequest(r) ? (r.player_name || r.player_id) : (r.club_name || r.club_id))),
+                  h('div', { className: 'text-muted text-sm' }, properCase(info.home) + ' vs ' + properCase(info.away) + ', ' + formatDate(info.date) + ' ' + info.time)),
+                bulk ? h('button', { className: 'btn btn-sm btn-ghost', type: 'button', onClick: function () { onRemove(rid); } }, 'Remove') : null),
+              h('div', { className: 'assign-pair' },
+                h(PersonSelect, { label: 'DCO', people: l.dcos, value: p.dco, blocked: function (x) { return dcoBlock(x, r, rows, picks); }, onChange: function (id) { setPicks(choose(picks, r, 'dco', id)); } }),
+                !p.dco ? null : h(PersonSelect, { label: 'Supervisor', people: l.supervisors, value: p.supervisor, blocked: function (x) { return x.conflict; }, onChange: function (id) { setPicks(choose(picks, r, 'supervisor', id)); } })));
+          })),
+    h('div', { className: 'form-group', style: 'margin-top:.75rem' },
+      h('label', { className: 'form-label', htmlFor: 'assign-notes' }, 'Assignment Notes (Optional)'),
+      h('textarea', { className: 'form-control', id: 'assign-notes', rows: 2, value: notes, onInput: function (e) { setNotes(e.target.value); } })),
+    unfilled && !lists.loading ? h('p', { className: 'text-sm text-muted' }, 'Choose a DCO for ' + plural(unfilled, 'request') + ' first. The supervisor field appears once a DCO is selected.') : null,
+    clash ? h('p', { className: 'text-sm text-danger' }, 'One DCO can only have one supervisor per match. Make those supervisors the same.') : null,
+    h('div', { className: 'gap-sm' },
+      h('button', { className: 'btn btn-primary', type: 'button', disabled: busy || lists.loading || !!lists.error || !!unfilled || clash, onClick: submit }, h('i', { className: 'fas fa-check' }), busy ? ' Saving…' : ' Save Assignment'),
+      h('button', { className: 'btn btn-ghost', type: 'button', onClick: onClose }, 'Cancel')));
+}
+
+/* ═══════════════════════════════════════════════════════════
+   PAGE — STATS REQUESTS
+   ═══════════════════════════════════════════════════════════ */
+const EMPTY_FILTERS = { search: '', country: '', countryName: '', state: '', lga: '', dateFrom: '', dateTo: '' };
+const STATUS_TABS = [
+  { id: 'pending', label: 'Pending', icon: 'fa-clock' },
+  { id: 'assigned', label: 'Assigned', icon: 'fa-user-check' },
+  { id: 'completed', label: 'Completed', icon: 'fa-check-circle' },
+  { id: 'rejected', label: 'Rejected / Cancelled', icon: 'fa-times-circle' },
+  { id: 'all', label: 'All', icon: 'fa-list' }
+];
+
+function toggleInSet(setter) {
+  return function (key) {
+    setter(function (prev) {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  };
+}
+
+function StatsRequestsPage() {
+  const [raw, setRaw] = useState([]);
+  const [matches, setMatches] = useState([]);
+  const [status, setStatus] = useState({ loading: true, error: '' });
+  const [tab, setTab] = useState('pending');
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [searchInput, setSearchInput] = useState('');
+  const [openCards, setOpenCards] = useState(function () { return new Set(); });
+  const [closedFolders, setClosedFolders] = useState(function () { return new Set(); });
+  const [closedClubs, setClosedClubs] = useState(function () { return new Set(); });
+  const [details, setDetails] = useState(null);
+  const [assigning, setAssigning] = useState(null);
+  const [selectedPlayerRequests, setSelectedPlayerRequests] = useState(function () { return new Set(); });
+  const [rejectingRid, setRejectingRid] = useState('');
+  const [resolving, setResolving] = useState(null);
+  const loader = useRef({ epoch: 0, controller: null });
+  const countries = useCountries();
+
+  const load = useCallback(async function () {
+    const state = loader.current;
+    if (state.controller) state.controller.abort();
+    const epoch = ++state.epoch;
+    const controller = new AbortController();
+    state.controller = controller;
+    const timer = setTimeout(function () { controller.abort(); }, LOAD_TIMEOUT_MS);
+    setStatus({ loading: true, error: '' });
+
+    try {
+      // The match register is an optional enrichment source and must never block the requests.
+      const matchPromise = api('GET', ENDPOINTS.matches, null, controller.signal)
+        .then(function (d) { return asList(d, ['matches', 'results', 'data']).map(normalizeMatch); })
+        .catch(function () { return null; });
+
+      let rows = [];
+      let page = 1;
+      let declaredTotal = null;
+      const signatures = new Set();
+      while (page <= MAX_REQUEST_PAGES) {
+        const qs = new URLSearchParams({ page: page, limit: REQUEST_PAGE_SIZE });
+        const d = await api('GET', ENDPOINTS.statsRequests + '?' + qs, null, controller.signal);
+        if (epoch !== state.epoch) return;
+        const response = Array.isArray(d) ? { requests: d } : (d && typeof d === 'object' ? d : {});
+        const pageRows = response.requests || response.stats_requests || response.results || response.data || [];
+        const batch = Array.isArray(pageRows) ? pageRows : [];
+        if (response.total !== undefined && response.total !== null && Number.isFinite(Number(response.total))) {
+          declaredTotal = Math.max(0, Number(response.total));
+        }
+        if (batch.length) {
+          const signature = batch.map(canonicalRid).join('|');
+          if (signature && signatures.has(signature)) throw new Error('The stats request API returned a repeated page. Refresh and try again.');
+          if (signature) signatures.add(signature);
+        }
+        rows = rows.concat(batch);
+        // The API total counts stored documents while each may expand into several rows,
+        // so completion is judged by source-page coverage rather than expanded row count.
+        if (declaredTotal !== null) {
+          if (page * REQUEST_PAGE_SIZE >= declaredTotal) break;
+          if (!batch.length) throw new Error('The stats request API stopped before returning all pages.');
+        } else if (batch.length < REQUEST_PAGE_SIZE) {
+          break;
+        }
+        page++;
+      }
+      if (page > MAX_REQUEST_PAGES) throw new Error('Too many stats request pages to load safely.');
+
+      const matchList = await matchPromise;
+      if (epoch !== state.epoch) return;
+      setRaw(rows);
+      if (matchList) setMatches(matchList);
+      setStatus({ loading: false, error: '' });
+    } catch (e) {
+      if (epoch !== state.epoch) return;
+      setStatus({
+        loading: false,
+        error: controller.signal.aborted
+          ? 'Stats requests did not load within 20 seconds. Check the connection and retry.'
+          : 'Could not load stats requests: ' + (e && e.message || e)
+      });
+    } finally {
+      clearTimeout(timer);
+      if (epoch === state.epoch) state.controller = null;
+    }
+  }, []);
+
+  useEffect(function () {
+    load();
+    return function () {
+      loader.current.epoch++;
+      if (loader.current.controller) loader.current.controller.abort();
+    };
+  }, [load]);
+
+  useEffect(function () {
+    const timer = setTimeout(function () {
+      setFilters(function (f) { return Object.assign({}, f, { search: searchInput.trim().toLowerCase() }); });
+    }, 350);
+    return function () { clearTimeout(timer); };
+  }, [searchInput]);
+
+  const patchFilters = useCallback(function (patch) {
+    setFilters(function (f) { return Object.assign({}, f, patch); });
+  }, []);
+
+  const clearFilters = useCallback(function () {
+    setFilters(EMPTY_FILTERS);
+    setSearchInput('');
+  }, []);
+
+  const view = useMemo(function () {
+    const byId = new Map();
+    matches.forEach(function (m) { if (m.id) byId.set(m.id, m); });
+    const enriched = raw.map(function (r) { return enrichRequest(r, matches, byId); });
+    const expanded = markUnderReview(expandRequests(filterRows(enriched, filters)), raw);
+    const counts = { all: expanded.length, pending: 0, assigned: 0, completed: 0, rejected: 0 };
+    expanded.forEach(function (r) {
+      const s = normalizeStatus(r) === 'cancelled' ? 'rejected' : normalizeStatus(r);
+      if (counts[s] !== undefined) counts[s]++;
+    });
+    const visible = tab === 'all' ? expanded : expanded.filter(function (r) { const s = normalizeStatus(r); return (s === 'cancelled' ? 'rejected' : s) === tab; });
+    return { counts: counts, expanded: expanded, visible: visible, groups: groupRows(visible) };
+  }, [raw, matches, filters, tab]);
+
+  const completeRequest = useCallback(async function (request) {
+    const rid = actionRid(request);
+    try {
+      await api('POST', ENDPOINTS.statsRequests.replace('/all', '') + '/' + encodeURIComponent(rid) + '/complete', {});
+      toast('Request marked complete', 'success');
+      setDetails(null);
+      load();
+    } catch (e) {
+      toast('Error: ' + e.message, 'error');
+      load();   // a refusal usually means the row changed on the server
+    }
+  }, [load]);
+
+  const handlers = useMemo(function () {
+    return {
+      view: function (r) { setDetails(r); },
+      assign: function (r) { setDetails(null); setAssigning(r); },
+      reject: function (r) { setDetails(null); setRejectingRid(actionRid(r)); },
+      complete: completeRequest,
+      resolve: function (r) { setDetails(null); setResolving(r); }
+    };
+  }, [completeRequest]);
+
+  const toggleCard = useMemo(function () { return toggleInSet(setOpenCards); }, []);
+  const toggleFolder = useMemo(function () { return toggleInSet(setClosedFolders); }, []);
+  const toggleClub = useMemo(function () { return toggleInSet(setClosedClubs); }, []);
+
+  function renderCard(r) {
+    const rid = canonicalRid(r);
+    const selectionId = actionRid(r);
+    return h(RequestCard, {
+      key: rid + '|' + (r.action_request_id || '') + '|' + (r.player_id || ''), request: r, countries: countries,
+      expanded: openCards.has(rid), onToggle: toggleCard, handlers: handlers,
+      selected: selectedPlayerRequests.has(selectionId),
+      onSelect: function (row, checked) {
+        const key = actionRid(row);
+        setSelectedPlayerRequests(function (previous) {
+          const next = new Set(previous);
+          if (checked) next.add(key); else next.delete(key);
+          return next;
+        });
+      }
+    });
+  }
+
+  let content;
+  if (status.loading) {
+    content = h('div', { className: 'loading' }, h('span', { className: 'spinner' }), ' Loading stats requests…');
+  } else if (status.error) {
+    content = h('div', { className: 'empty text-danger' },
+      h('i', { className: 'fas fa-exclamation-triangle' }),
+      h('p', null, status.error),
+      h('button', { className: 'btn btn-sm btn-ghost', type: 'button', onClick: load }, h('i', { className: 'fas fa-sync-alt' }), ' Try again'));
+  } else if (!view.visible.length) {
+    content = h('div', { className: 'empty' },
+      h('i', { className: 'fas fa-chart-bar' }),
+      h('p', null, 'No stats requests found.'),
+      h('div', { className: 'text-muted text-sm', style: 'margin-top:.35rem' }, 'Club requests and player requests will appear here as soon as they are submitted.'));
+  } else {
+    content = h(Fragment, null,
+      view.groups.fixtures.map(function (fx) {
+        return h(FixtureFolder, {
+          key: fx.key, fixture: fx,
+          collapsedFolders: closedFolders, collapsedClubs: closedClubs,
+          onToggleFolder: toggleFolder, onToggleClub: toggleClub, renderCard: renderCard
+        });
+      }),
+      view.groups.unmatched.length ? h(Fragment, null,
+        h('div', { className: 'sreq-unmatched-label' }, h('i', { className: 'fas fa-layer-group' }), ' Requests without a complete fixture identity'),
+        h('div', null, view.groups.unmatched.map(renderCard))) : null);
+  }
+
+  return h('div', { className: 'page active', id: 'page-stats-requests' },
+    h('div', { className: 'section-header' },
+      h('div', { className: 'section-title' }, h('i', { className: 'fas fa-chart-bar' }), ' Stats requests'),
+      h('span', { className: 'text-muted text-sm' }, 'Player and club requests grouped by fixture with per-club organization; existing assignment, approval and DCO controls preserved')),
+
+    selectedPlayerRequests.size ? h('div', { className: 'gap-sm', style: 'display:flex;align-items:center;flex-wrap:wrap;margin:.65rem 0;padding:.65rem;border:1px solid var(--border);border-radius:10px' },
+      h('strong', null, selectedPlayerRequests.size + ' Player Request(s) Selected'),
+      h('button', { className: 'btn btn-sm btn-primary', type: 'button', onClick: function () {
+        const selectedRows = view.expanded.filter(function (row) { return selectedPlayerRequests.has(actionRid(row)); });
+        if (selectedRows.length !== selectedPlayerRequests.size) { toast('Some selected requests are no longer visible. Refresh and select again.', 'warn'); return; }
+        setAssigning(selectedRows);
+      } }, h('i', { className: 'fas fa-users' }), ' Assign DCO / Supervisor'),
+      h('button', { className: 'btn btn-sm btn-ghost', type: 'button', onClick: function () { setSelectedPlayerRequests(new Set()); } }, 'Clear selection')) : null,
+    view.visible.some(function (r) { return isPlayerRequest(r) && normalizeStatus(r) === 'pending'; })
+      ? h('button', { className: 'btn btn-sm btn-ghost', type: 'button', style: 'margin-bottom:.5rem', onClick: function () {
+        setSelectedPlayerRequests(new Set(view.visible.filter(function (r) { return isPlayerRequest(r) && normalizeStatus(r) === 'pending'; }).map(actionRid)));
+      } }, h('i', { className: 'fas fa-check-double' }), ' Select All Pending Player Requests') : null,
+    h('div', { className: 'filter-row' },
+      STATUS_TABS.map(function (t) {
+        return h('button', {
+          key: t.id, type: 'button',
+          className: 'filter-tab' + (tab === t.id ? ' active' : ''),
+          onClick: function () { setTab(t.id); }
+        }, h('i', { className: 'fas ' + t.icon }), t.label, h('span', { className: 'tab-count' }, view.counts[t.id]));
+      }),
+      h('button', { className: 'btn btn-ghost btn-sm', type: 'button', style: 'margin-left:auto', onClick: load },
+        h('i', { className: 'fas fa-sync-alt' }), ' Refresh requests')),
+
+    h('div', { className: 'sreq-filter-row' },
+      h('input', {
+        className: 'search-input', type: 'search', value: searchInput,
+        placeholder: 'Search player, club, ref ID, team, state…',
+        style: 'min-width:200px;flex:1',
+        onInput: function (e) { setSearchInput(e.target.value); }
+      }),
+      h(LocationFilters, { value: filters, onChange: patchFilters }),
+      h('input', {
+        className: 'search-input', type: 'date', title: 'Match date from', style: 'min-width:140px',
+        value: filters.dateFrom, onChange: function (e) { patchFilters({ dateFrom: e.target.value }); }
+      }),
+      h('input', {
+        className: 'search-input', type: 'date', title: 'Match date to', style: 'min-width:140px',
+        value: filters.dateTo, onChange: function (e) { patchFilters({ dateTo: e.target.value }); }
+      }),
+      h('button', { className: 'btn btn-ghost btn-sm', type: 'button', onClick: clearFilters }, h('i', { className: 'fas fa-times' }), ' Clear')),
+
+    h('div', null, content),
+
+    h(DetailsModal, { request: details, countries: countries, onClose: function () { setDetails(null); }, handlers: handlers }),
+    h(AssignModal, {
+      request: assigning,
+      onRemove: function (rid) {
+        setSelectedPlayerRequests(function (prev) { const next = new Set(prev); next.delete(rid); return next; });
+        setAssigning(function (list) { const left = list.filter(function (r) { return actionRid(r) !== rid; }); return left.length ? left : null; });
+      },
+      onClose: function () { setAssigning(null); },
+      onDone: function () { setAssigning(null); setSelectedPlayerRequests(new Set()); load(); }
+    }),
+    h(ResolveTokensModal, {
+      request: resolving,
+      onClose: function () { setResolving(null); },
+      onDone: function () { setResolving(null); load(); }
+    }),
+    h(RejectModal, {
+      rid: rejectingRid,
+      onClose: function () { setRejectingRid(''); },
+      onDone: function () { setRejectingRid(''); load(); }
+    }));
+}
+
+/* ═══════════════════════════════════════════════════════════
+   ROOT APP
+   ═══════════════════════════════════════════════════════════ */
+function App() {
+  useEffect(function () {
+    fetch(ENDPOINTS.me, { credentials: 'include', cache: 'no-store' })
+      .then(function (res) { if (!res.ok) throw new Error('not authed'); })
+      .catch(function () { window.location.replace('/login'); });
+  }, []);
+
+  return h(Fragment, null,
+    h('div', { style: 'display:flex;width:100%' },
+      h('div', { className: 'content' }, h(StatsRequestsPage, null))),
+    h(ToastHost, null));
+}
+
+render(h(App, null), document.getElementById('app-root'));
+</script>
+</body>
+</html>

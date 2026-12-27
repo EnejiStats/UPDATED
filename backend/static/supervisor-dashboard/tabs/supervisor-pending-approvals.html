@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EnejiStats Supervisor Workspace — pending-approvals</title>
+<link rel="stylesheet" href="/static/supervisor-dashboard/supervisor-dashboard.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<script src="https://unpkg.com/preact@10.19.3/dist/preact.umd.js"></script>
+<script src="https://unpkg.com/preact@10.19.3/hooks/dist/hooks.umd.js"></script>
+<script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+<!-- Self-contained tab runtime: API configuration, authenticated fetch helpers, shared utilities and hooks. -->
+<script>
+'use strict';
+const { h, render, Fragment } = preact;
+const { useState, useEffect, useRef, useCallback } = preactHooks;
+const html = htm.bind(h);
+/* ════════ API CONFIG — Supervisor (all role-specific calls use /api/supervisor/ prefix) ════════ */
+const API_CONFIG = {
+  authMe:                  '/api/auth/me',
+  supProfile:              (id) => `/api/supervisor/${id}/profile`,
+  supPhoto:                (id) => `/api/supervisor/${id}/photo`,
+  supWithdrawal:           (id) => `/api/supervisor/${id}/withdrawal-account`,
+  supDCOs:                 (id) => `/api/supervisor/${id}/dcos`,
+  supLiveMonitor:          (id) => `/api/supervisor/${id}/live-monitoring`,
+  supAssignments:          (id) => `/api/supervisor/${id}/assignments`,
+  supPendingApprovals:     (id) => `/api/supervisor/${id}/pending-approvals`,
+  supHistory:              (id) => `/api/supervisor/${id}/submissions-history`,
+  supEarnings:             (id) => `/api/supervisor/${id}/earnings`,
+  supPayout:               (id) => `/api/supervisor/${id}/payout-requests`,
+  supNotifications:        (id) => `/api/supervisor/${id}/notifications`,
+  supApprove:              (id, sid) => `/api/supervisor/${id}/submissions/${sid}/approve`,
+  supReject:               (id, sid) => `/api/supervisor/${id}/submissions/${sid}/reject`,
+  supAddDCO:               (id) => `/api/supervisor/${id}/dcos/add`,
+  supRemoveDCO:            (id, dcoid) => `/api/supervisor/${id}/dcos/${dcoid}/remove`,
+  supCreateAssignment:     (id) => `/api/supervisor/${id}/assignments/create`,
+  supUpdateAssignment:     (id, aid) => `/api/supervisor/${id}/assignments/${aid}`,
+  supDeleteAssignment:     (id, aid) => `/api/supervisor/${id}/assignments/${aid}/delete`,
+  supChatThreads:          (id) => `/api/supervisor/${id}/chat/threads`,
+  supChatMessages:         (id, tid) => `/api/supervisor/${id}/chat/threads/${tid}/messages`,
+  supChatSend:             (id, tid) => `/api/supervisor/${id}/chat/threads/${tid}/send`,
+  support:                 '/api/support/tickets',
+  supportChat:             (tid) => `/api/support/chat/${tid}`,
+};
+
+/* ════════ TIER RATES (Supervisor) ════════ */
+/* ════════ API HELPERS ════════ */
+async function apiFetch(endpoint, options = {}) {
+  try {
+    const storedToken = localStorage.getItem('enejistats_token') || localStorage.getItem('supervisor_token') || localStorage.getItem('token');
+    const authHeaders = storedToken ? { 'Authorization': 'Bearer ' + storedToken } : {};
+    const response = await fetch(endpoint, { credentials:'include', cache:'no-store', headers: { ...authHeaders, ...(options.headers || {}) }, ...options });
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        localStorage.clear(); sessionStorage.clear();
+        window.location.replace('/login');
+        const e = new Error('Session expired'); e.status = response.status; throw e;
+      }
+      const errorText = await response.text();
+      let message = errorText;
+      try { const d = JSON.parse(errorText).detail; message = (d && d.message) || (typeof d === 'string' ? d : errorText); } catch (_) {}
+      const e = new Error(message || `HTTP ${response.status}`); e.status = response.status; throw e;
+    }
+    if (response.status === 204) return {};
+    const responseText = await response.text();
+    if (!responseText) return {};
+    try { return JSON.parse(responseText); }
+    catch { return { raw: responseText }; }
+  } catch (error) {
+    if (!error.status) console.error(`API error (${endpoint}):`, error);
+    const now = Date.now();
+    if (error.status !== 401 && error.status !== 403 && now - (window.__supervisorApiErrorAt || 0) > 5000) {
+      window.__supervisorApiErrorAt = now;
+      if (typeof showScoutNotification === 'function') showScoutNotification('A live dashboard request failed. Please refresh or try again.', 'error');
+    }
+    throw error;
+  }
+}
+async function apiFetchFormData(endpoint, formData) {
+  try {
+    const storedToken = localStorage.getItem('enejistats_token') || localStorage.getItem('supervisor_token') || localStorage.getItem('token');
+    const authHeaders = storedToken ? { 'Authorization': 'Bearer ' + storedToken } : {};
+    const response = await fetch(endpoint, { method:'POST', credentials:'include', cache:'no-store', headers: authHeaders, body:formData });
+    if (!response.ok) { const t = await response.text(); throw new Error(`HTTP ${response.status}: ${t}`); }
+    if (response.status === 204) return {};
+    const responseText = await response.text();
+    if (!responseText) return {};
+    try { return JSON.parse(responseText); }
+    catch { return { raw: responseText }; }
+  } catch (error) {
+    console.error(`API error (${endpoint}):`, error);
+    const now = Date.now();
+    if (now - (window.__supervisorApiErrorAt || 0) > 5000) {
+      window.__supervisorApiErrorAt = now;
+      if (typeof showScoutNotification === 'function') showScoutNotification('A live dashboard upload failed. Please try again.', 'error');
+    }
+    throw error;
+  }
+}
+
+/* ════════ TITLE CASE ════════ */
+function toTitleCase(str) {
+  if (!str) return '';
+  return String(str).replace(/\w\S*/g, txt => txt.charAt(0).toUpperCase() + txt.substr(1).toLowerCase());
+}
+
+/* ════════ NOTIFICATIONS ════════ */
+function showScoutNotification(message, type = 'info', duration = 5000) {
+  document.querySelectorAll('.widget-notification').forEach(el => el.remove());
+  const n = document.createElement('div');
+  n.className = `widget-notification ${type}`;
+  n.setAttribute('role', type === 'error' ? 'alert' : 'status');
+  n.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
+  const icons = { error:'exclamation-circle', success:'check-circle', warning:'exclamation-triangle', info:'info-circle' };
+  const icon = document.createElement('i');
+  icon.className = `fas fa-${icons[type] || 'info-circle'}`;
+  icon.setAttribute('aria-hidden', 'true');
+  const text = document.createElement('span');
+  text.style.marginLeft = '10px';
+  text.style.flex = '1';
+  text.textContent = String(message ?? '');
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.setAttribute('aria-label', 'Dismiss notification');
+  close.style.cssText = 'background:none;border:none;color:white;cursor:pointer;margin-left:10px';
+  const closeIcon = document.createElement('i');
+  closeIcon.className = 'fas fa-times';
+  close.setAttribute('aria-hidden', 'true');
+  close.appendChild(closeIcon);
+  close.addEventListener('click', () => n.remove());
+  n.append(icon, text, close);
+  document.body.appendChild(n);
+  setTimeout(() => { if (n.parentElement) n.remove(); }, duration);
+}
+
+
+/* ENEJISTATS REGISTER GEO CONTRACT — exact endpoint/reset semantics mirrored from register(5).html. */
+function useRegisterGeoCountries(){const [countries,setCountries]=useState([]);useEffect(()=>{let cancelled=false;const c=new AbortController();fetch('/api/public/countries',{credentials:'include',cache:'no-store',signal:c.signal}).then(r=>r.ok?r.json():Promise.reject(new Error('countries request failed'))).then(d=>{if(cancelled)return;const list=Array.isArray(d)?d:(d.countries||d.data||[]);setCountries(list.map(c=>({code:c.code||c.v||c.value||c.id,name:c.name||c.l||c.label||c.code||c.v||c.value||c.id,regionLabel:c.region_label||'State / Region',subregionLabel:c.subregion_label||'LGA / Local Area'})).filter(c=>c.code&&c.name));}).catch(e=>{if(e.name!=='AbortError')setCountries([])});return()=>{cancelled=true;c.abort()};},[]);return countries}
+function useRegisterGeoRegions(countryCode){const [items,setItems]=useState([]),[loading,setLoading]=useState(false),[label,setLabel]=useState('State / Region');useEffect(()=>{if(!countryCode){setItems([]);setLabel('State / Region');return}const c=new AbortController();setLoading(true);fetch('/api/public/countries/'+encodeURIComponent(String(countryCode).toUpperCase())+'/regions',{credentials:'include',cache:'no-store',signal:c.signal}).then(r=>r.ok?r.json():Promise.reject(new Error('regions request failed'))).then(d=>{const a=Array.isArray(d)?d:(d.regions||[]);setItems(a.map(x=>typeof x==='string'?x:(x?.name||x?.state||x?.region||'')).filter(Boolean));setLabel(d.region_label||'State / Region')}).catch(e=>{if(e.name!=='AbortError')setItems([])}).finally(()=>{if(!c.signal.aborted)setLoading(false)});return()=>c.abort()},[countryCode]);return [items,loading,label]}
+function useRegisterGeoSubregions(countryCode,region){const [items,setItems]=useState([]),[loading,setLoading]=useState(false),[label,setLabel]=useState('LGA / Local Area');useEffect(()=>{if(!countryCode||!region){setItems([]);setLabel('LGA / Local Area');return}const c=new AbortController();setLoading(true);fetch('/api/public/countries/'+encodeURIComponent(String(countryCode).toUpperCase())+'/regions/'+encodeURIComponent(region)+'/subregions',{credentials:'include',cache:'no-store',signal:c.signal}).then(r=>r.ok?r.json():Promise.reject(new Error('subregions request failed'))).then(d=>{const a=Array.isArray(d)?d:(d.subregions||[]);setItems(a.map(x=>typeof x==='string'?x:(x?.name||x?.lga||x?.subregion||'')).filter(Boolean));setLabel(d.subregion_label||'LGA / Local Area')}).catch(e=>{if(e.name!=='AbortError')setItems([])}).finally(()=>{if(!c.signal.aborted)setLoading(false)});return()=>c.abort()},[countryCode,region]);return [items,loading,label]}
+
+
+</script>
+</head><body><div id="tab-root" class="page-content"></div>
+<script>
+/* ════════ SUPERVISOR: Pending Approvals ════════ */
+function PendingApprovals({ currentUser }) {
+  const [submissions, setSubmissions] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [viewModal, setViewModal] = useState(null);
+  const [editedStats, setEditedStats] = useState({});
+  const [notes, setNotes] = useState('');
+  const [processing, setProcessing] = useState(null);
+
+  useEffect(() => {
+    const load = async () => {
+      setLoading(true);
+      try {
+        const d = await apiFetch(API_CONFIG.supPendingApprovals(currentUser.id));
+        setSubmissions(Array.isArray(d)?d:(d.submissions||[]));
+      } catch { }
+      finally { setLoading(false); }
+    };
+    if(currentUser.id) load();
+  },[currentUser.id]);
+
+  const handleApprove = async (sub) => {
+    const sid=sub._id||sub.id;
+    if(!confirm('Approve this submission?')) return;
+    setProcessing(sid+'_approve');
+    try {
+      await apiFetch(API_CONFIG.supApprove(currentUser.id, sid),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({notes,editedStats:Object.keys(editedStats).length>0?editedStats:undefined})});
+      setSubmissions(prev=>prev.filter(s=>(s._id||s.id)!==sid));
+      setViewModal(null);
+      showScoutNotification('Submission approved!','success');
+    } catch(e) { showScoutNotification('Failed: '+e.message,'error'); }
+    finally { setProcessing(null); }
+  };
+
+  const handleReject = async (sub) => {
+    const sid=sub._id||sub.id;
+    if(!notes.trim()){showScoutNotification('Please add notes explaining the rejection','warning');return;}
+    if(!confirm('Reject this submission?')) return;
+    setProcessing(sid+'_reject');
+    try {
+      await apiFetch(API_CONFIG.supReject(currentUser.id, sid),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({notes})});
+      setSubmissions(prev=>prev.filter(s=>(s._id||s.id)!==sid));
+      setViewModal(null);
+      showScoutNotification('Submission rejected.','info');
+    } catch(e) { showScoutNotification('Failed: '+e.message,'error'); }
+    finally { setProcessing(null); }
+  };
+
+  const openModal = (sub) => { setViewModal(sub); setNotes(''); setEditedStats({}); };
+
+  if(loading) return h('div',{className:'empty-state'},h('div',{className:'loading-spinner',style:{width:'40px',height:'40px',margin:'0 auto 1rem',border:'3px solid rgba(0,74,173,0.3)',borderTopColor:'var(--primary)'}}),h('div',null,'Loading pending approvals...'));
+
+  return h('div',null,
+    h('div',{className:'section-title'},h('i',{className:'fas fa-check-circle'}),' Pending Approvals ',submissions.length>0&&h('span',{className:'nav-badge',style:{background:'var(--warning)',color:'#333',fontSize:'0.78rem',padding:'2px 8px'}},submissions.length)),
+    submissions.length===0
+      ?h('div',{className:'empty-state'},h('i',{className:'fas fa-check-circle',style:{color:'var(--success)'}}),h('p',null,'No pending approvals. All caught up!'))
+      :submissions.map(sub=>{
+          const id=sub._id||sub.id;
+          const matchStr=[sub.homeTeam||sub.home_team,sub.awayTeam||sub.away_team].filter(Boolean).join(' vs ');
+          const playerName=sub.playerName||sub.player_name||'';
+          const dcoName=sub.dcoName||sub.dco_name||'';
+          const matchDate=sub.matchDate||sub.match_date||sub.submitted_at||'';
+          const rawCat=(sub.playerLevel||sub.player_level||sub.category||'').toString();
+          const catKey=rawCat.toLowerCase().includes('semi')?'Semi-professional':rawCat.toLowerCase().includes('professional')?'Professional':rawCat.toLowerCase().includes('club')?'Club':'Other';
+          const subPosition=toTitleCase(sub.position||'');
+          const subClub=toTitleCase(sub.club||sub.club_name||'');
+          const subCompetition=toTitleCase(sub.competition||'');
+          const subMatchType=toTitleCase(sub.matchType||sub.match_type||'');
+          const subVenue=toTitleCase(sub.venue||'');
+          const subJersey=sub.jerseyNumber||sub.jersey_number||'';
+          const subLevel=toTitleCase(sub.playerLevel||sub.player_level||sub.category||'');
+          return h('div',{key:id,className:'submission-review-card'},
+            h('div',{style:{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:'0.5rem',flexWrap:'wrap'}},
+              h('div',{style:{flex:1}},
+                h('div',{style:{fontWeight:700,marginBottom:'4px',fontSize:'1rem'}},matchStr||'Unspecified Match'),
+                h('div',{style:{fontSize:'0.82rem',color:'var(--gray)',marginBottom:'6px'}},
+                  h('i',{className:'fas fa-calendar-alt',style:{marginRight:'4px'}}),
+                  matchDate?new Date(matchDate).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):'—',
+                  dcoName?h('span',null,' · ',h('i',{className:'fas fa-user',style:{marginRight:'3px'}}),h('strong',null,dcoName)):'',
+                  playerName?h('span',null,' · ',playerName):''
+                ),
+                h('div',{style:{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(140px,1fr))',gap:'0.25rem 0.6rem',background:'#f8f9fa',borderRadius:'6px',padding:'0.5rem 0.65rem',fontSize:'0.78rem',marginBottom:'8px'}},
+                  subPosition&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Position: '),subPosition),
+                  subClub&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Club: '),subClub),
+                  (subLevel||catKey!=='Other')&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Level: '),subLevel||catKey),
+                  subJersey&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Jersey: '),'#'+subJersey),
+                  subCompetition&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Competition: '),subCompetition),
+                  subMatchType&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Match Type: '),subMatchType),
+                  subVenue&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Venue: '),subVenue)
+                ),
+                h('div',{style:{display:'flex',gap:'0.4rem',flexWrap:'wrap',alignItems:'center'}},
+                  h('span',{className:'status-badge badge-warning'},'⏳ Pending Approval'),
+                  catKey!=='Other'&&h('span',{className:'status-badge badge-gray'},catKey)
+                )
+              ),
+              h('button',{className:'btn btn-primary',onClick:()=>openModal(sub)},h('i',{className:'fas fa-eye'}),' Review')
+            )
+          );
+        }),
+    viewModal&&h('div',{className:'modal-overlay active'},
+      h('div',{className:'modal',style:{maxWidth:'700px'}},
+        h('div',{className:'modal-header'},h('h3',null,h('i',{className:'fas fa-eye'}),' Review Submission'),h('button',{className:'modal-close',onClick:()=>setViewModal(null)},'×')),
+        h('div',{className:'modal-body'},
+          // ── Match & Player info block ──────────────────────────────────
+          h('div',{style:{marginBottom:'1rem',padding:'0.85rem',background:'#f8f9fa',borderRadius:'8px',fontSize:'0.85rem'}},
+            h('div',{style:{fontWeight:700,fontSize:'0.92rem',marginBottom:'8px',color:'var(--primary)'}},
+              h('i',{className:'fas fa-futbol',style:{marginRight:'6px'}}),
+              [viewModal.homeTeam||viewModal.home_team,viewModal.awayTeam||viewModal.away_team].filter(Boolean).join(' vs ')||'Match'
+            ),
+            h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'0.4rem 0.85rem'}},
+              h('div',null,h('strong',null,'Player: '),toTitleCase(viewModal.playerName||viewModal.player_name||viewModal.clubName||viewModal.club_name||'—')),
+              h('div',null,h('strong',null,'DCO: '),toTitleCase(viewModal.dcoName||viewModal.dco_name||'—')),
+              viewModal.position&&h('div',null,h('strong',null,'Position: '),toTitleCase(viewModal.position)),
+              (viewModal.club||viewModal.club_name)&&h('div',null,h('strong',null,'Club: '),toTitleCase(viewModal.club||viewModal.club_name)),
+              (viewModal.playerLevel||viewModal.player_level||viewModal.category)&&h('div',null,h('strong',null,'Level: '),toTitleCase(viewModal.playerLevel||viewModal.player_level||viewModal.category)),
+              (viewModal.jerseyNumber||viewModal.jersey_number)&&h('div',null,h('strong',null,'Jersey: '),'#'+(viewModal.jerseyNumber||viewModal.jersey_number)),
+              h('div',null,h('strong',null,'Date: '),(viewModal.matchDate||viewModal.match_date)?new Date(viewModal.matchDate||viewModal.match_date).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):'—'),
+              (viewModal.matchTime||viewModal.match_time)&&h('div',null,h('strong',null,'Time: '),viewModal.matchTime||viewModal.match_time),
+              (viewModal.competition)&&h('div',null,h('strong',null,'Competition: '),toTitleCase(viewModal.competition)),
+              (viewModal.matchType||viewModal.match_type)&&h('div',null,h('strong',null,'Type: '),toTitleCase(viewModal.matchType||viewModal.match_type)),
+              (viewModal.venue)&&h('div',null,h('strong',null,'Venue: '),toTitleCase(viewModal.venue)),
+              (viewModal.venueAddress||viewModal.venue_address)&&h('div',{style:{gridColumn:'1/-1'}},h('strong',null,'Address: '),viewModal.venueAddress||viewModal.venue_address),
+              viewModal.geoStatus&&h('div',null,h('strong',null,'GPS: '),viewModal.geoStatus),
+              viewModal.heatmap===true&&h('div',null,h('strong',null,'Heatmap: '),h('span',{className:'status-badge badge-warning'},h('i',{className:'fas fa-map'}),' Required'))
+            ),
+          ),
+          // ── Stats grid (editable) ─────────────────────────────────────
+          Object.keys(viewModal.stats||{}).length>0&&h('div',{style:{marginBottom:'1rem'}},
+            h('div',{style:{fontWeight:700,marginBottom:'0.5rem',fontSize:'0.88rem',color:'var(--dark)'}},h('i',{className:'fas fa-chart-bar',style:{marginRight:'6px',color:'var(--primary)'}}), 'Stats (click values to edit):'),
+            h('div',{className:'stat-review-grid'},
+              Object.entries(viewModal.stats||{}).filter(([,v])=>v!==0&&v!==undefined&&v!==null).map(([k,v])=>h('div',{key:k,className:'stat-review-item'},
+                h('div',{className:'stat-review-label'},k.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase())),
+                h('input',{className:'stat-review-input',type:'number',value:editedStats[k]!==undefined?editedStats[k]:v,onChange:e=>setEditedStats(prev=>({...prev,[k]:Number(e.target.value)})),min:0})
+              ))
+            )
+          ),
+          // ── Supervisor notes ──────────────────────────────────────────
+          h('div',{className:'field-wrapper'},
+            h('label',{className:'registration-label'},'Supervisor Notes (required for rejection):'),
+            h('textarea',{className:'registration-input',style:{resize:'vertical',minHeight:'80px'},placeholder:'Add notes...',value:notes,onInput:e=>setNotes(e.target.value)})
+          )
+        ),
+        h('div',{className:'modal-footer'},
+          h('button',{className:'modal-btn secondary',onClick:()=>setViewModal(null)},'Close'),
+          h('button',{className:'modal-btn danger',onClick:()=>handleReject(viewModal),disabled:!!processing},processing===((viewModal._id||viewModal.id)+'_reject')?'Rejecting...':h(Fragment,null,h('i',{className:'fas fa-times'}),' Reject')),
+          h('button',{className:'modal-btn success',onClick:()=>handleApprove(viewModal),disabled:!!processing},processing===((viewModal._id||viewModal.id)+'_approve')?'Approving...':h(Fragment,null,h('i',{className:'fas fa-check'}),' Approve'))
+        )
+      )
+    )
+  );
+}
+window.__SUPERVISOR_COMPONENT__=PendingApprovals;
+
+(function(){
+  const root=document.getElementById('tab-root');
+  let user={}, instance=null;
+  function renderTab(){
+    const props={currentUser:user,setCurrentUser:(fn)=>{user=typeof fn==='function'?fn(user):fn;window.parent.postMessage({type:'supervisor:user-update',user},'*');renderTab();},
+      setActiveNav:(nav)=>window.parent.postMessage({type:'supervisor:navigate',nav},'*'),
+      onViewLiveMonitoring:()=>window.parent.postMessage({type:'supervisor:navigate',nav:'live-monitoring'},'*'),
+      userId:user.id,userRole:'supervisor',user:user,apiBase:`/api/supervisor/${user.id||''}`,showNotification:showScoutNotification};
+    const Component=window.__SUPERVISOR_COMPONENT__;
+    if(Component) preact.render(preact.h(Component,props),root);
+  }
+  window.addEventListener('message',e=>{
+    if(e.data&&e.data.type==='supervisor:init'){user=e.data.user||{};renderTab();}
+  });
+  window.parent.postMessage({type:'supervisor:tab-ready',tab:"pending-approvals"},'*');
+})();
+
+</script></body></html>

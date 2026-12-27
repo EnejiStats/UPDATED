@@ -1,0 +1,122 @@
+{
+  "_ConfirmDialog-gD6M_tXV.js": {
+    "file": "dashboards/player/ConfirmDialog-gD6M_tXV.js",
+    "name": "ConfirmDialog",
+    "imports": [
+      "frontend-src/dashboards/player/index.tsx"
+    ]
+  },
+  "_Contracts-C0nTEmvC.js": {
+    "file": "dashboards/player/Contracts-C0nTEmvC.js",
+    "name": "Contracts",
+    "imports": [
+      "frontend-src/dashboards/player/index.tsx",
+      "_ConfirmDialog-gD6M_tXV.js"
+    ]
+  },
+  "frontend-src/dashboards/player/components/PaymentWizard.tsx": {
+    "file": "dashboards/player/PaymentWizard-8RhoFfdJ.js",
+    "name": "PaymentWizard",
+    "src": "frontend-src/dashboards/player/components/PaymentWizard.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/player/index.tsx"
+    ],
+    "css": [
+      "dashboards/player/PaymentWizard-PLI132p5.css"
+    ]
+  },
+  "frontend-src/dashboards/player/index.tsx": {
+    "file": "dashboards/player/player-DW5phXeY.js",
+    "name": "player",
+    "src": "frontend-src/dashboards/player/index.tsx",
+    "isEntry": true,
+    "dynamicImports": [
+      "frontend-src/dashboards/player/tabs/ProfileTab.tsx",
+      "frontend-src/dashboards/player/tabs/StatsTab.tsx",
+      "frontend-src/dashboards/player/tabs/MatchCentreTab.tsx",
+      "frontend-src/dashboards/player/tabs/CareerTab.tsx",
+      "frontend-src/dashboards/player/tabs/TokensTab.tsx",
+      "frontend-src/dashboards/player/tabs/NotificationsTab.tsx",
+      "frontend-src/dashboards/player/tabs/AccountTab.tsx",
+      "frontend-src/dashboards/player/components/PaymentWizard.tsx"
+    ],
+    "css": [
+      "dashboards/player/player-CJSeIttf.css"
+    ]
+  },
+  "frontend-src/dashboards/player/tabs/AccountTab.tsx": {
+    "file": "dashboards/player/AccountTab-C8IKl5sb.js",
+    "name": "AccountTab",
+    "src": "frontend-src/dashboards/player/tabs/AccountTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/player/index.tsx",
+      "_ConfirmDialog-gD6M_tXV.js"
+    ]
+  },
+  "frontend-src/dashboards/player/tabs/CareerTab.tsx": {
+    "file": "dashboards/player/CareerTab-Cl-PY1Jk.js",
+    "name": "CareerTab",
+    "src": "frontend-src/dashboards/player/tabs/CareerTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/player/index.tsx",
+      "_Contracts-C0nTEmvC.js",
+      "_ConfirmDialog-gD6M_tXV.js"
+    ]
+  },
+  "frontend-src/dashboards/player/tabs/MatchCentreTab.tsx": {
+    "file": "dashboards/player/MatchCentreTab-XkBujzvi.js",
+    "name": "MatchCentreTab",
+    "src": "frontend-src/dashboards/player/tabs/MatchCentreTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/player/index.tsx"
+    ],
+    "css": [
+      "dashboards/player/MatchCentreTab-BftIFOiw.css"
+    ]
+  },
+  "frontend-src/dashboards/player/tabs/NotificationsTab.tsx": {
+    "file": "dashboards/player/NotificationsTab-7JsvPolA.js",
+    "name": "NotificationsTab",
+    "src": "frontend-src/dashboards/player/tabs/NotificationsTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/player/index.tsx",
+      "_Contracts-C0nTEmvC.js",
+      "_ConfirmDialog-gD6M_tXV.js"
+    ]
+  },
+  "frontend-src/dashboards/player/tabs/ProfileTab.tsx": {
+    "file": "dashboards/player/ProfileTab-Cmdb3D3u.js",
+    "name": "ProfileTab",
+    "src": "frontend-src/dashboards/player/tabs/ProfileTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/player/index.tsx"
+    ]
+  },
+  "frontend-src/dashboards/player/tabs/StatsTab.tsx": {
+    "file": "dashboards/player/StatsTab-DDULBX-S.js",
+    "name": "StatsTab",
+    "src": "frontend-src/dashboards/player/tabs/StatsTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/player/index.tsx"
+    ],
+    "css": [
+      "dashboards/player/StatsTab-DUWnnXcO.css"
+    ]
+  },
+  "frontend-src/dashboards/player/tabs/TokensTab.tsx": {
+    "file": "dashboards/player/TokensTab-B5QSblEL.js",
+    "name": "TokensTab",
+    "src": "frontend-src/dashboards/player/tabs/TokensTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/player/index.tsx"
+    ]
+  }
+}

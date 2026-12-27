@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="EnejiStats Club Profile application">
+<title>EnejiStats — Club Profile</title>
+<link rel="stylesheet" href="/static/club-dashboard/club-dashboard.css">
+<link rel="stylesheet" href="/static/css/payment-wizard.css">
+<style>
+/* Tab iframe presentation: the shell owns global chrome and navigation. */
+html,body{min-height:100%;height:auto;overflow-x:hidden}
+body{padding-top:0!important}
+.dashboard-header,.sidebar,.nav-overlay,.tab-bar,.action-btns,.support-fab{display:none!important}
+.main-content{margin:0!important;padding:0!important;min-height:100vh}
+.page-inner{max-width:1200px;padding:1rem;margin:0 auto}
+@media(max-width:640px){.page-inner{padding:.65rem}}
+</style>
+<script>window.__ENEJISTATS_TAB__="profile";</script>
+<script src="https://unpkg.com/preact@10.19.3/dist/preact.umd.js"></script>
+<script src="https://unpkg.com/preact@10.19.3/hooks/dist/hooks.umd.js"></script>
+<script src="/static/js/payment-wizard.js"></script>
+<script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+<script src="https://checkout.flutterwave.com/v3.js"></script>
+</head><body><div id="root"></div>
+<script src="/static/club-dashboard/club-dashboard.js"></script>
+</body></html>

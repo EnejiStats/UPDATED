@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EnejiStats Supervisor Workspace — sup-assignments</title>
+<link rel="stylesheet" href="/static/supervisor-dashboard/supervisor-dashboard.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<script src="https://unpkg.com/preact@10.19.3/dist/preact.umd.js"></script>
+<script src="https://unpkg.com/preact@10.19.3/hooks/dist/hooks.umd.js"></script>
+<script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+<!-- Self-contained tab runtime: API configuration, authenticated fetch helpers, shared utilities and hooks. -->
+<script>
+'use strict';
+const { h, render, Fragment } = preact;
+const { useState, useEffect, useRef, useCallback } = preactHooks;
+const html = htm.bind(h);
+/* ════════ API CONFIG — Supervisor (all role-specific calls use /api/supervisor/ prefix) ════════ */
+const API_CONFIG = {
+  authMe:                  '/api/auth/me',
+  supProfile:              (id) => `/api/supervisor/${id}/profile`,
+  supPhoto:                (id) => `/api/supervisor/${id}/photo`,
+  supWithdrawal:           (id) => `/api/supervisor/${id}/withdrawal-account`,
+  supDCOs:                 (id) => `/api/supervisor/${id}/dcos`,
+  supLiveMonitor:          (id) => `/api/supervisor/${id}/live-monitoring`,
+  supAssignments:          (id) => `/api/supervisor/${id}/assignments`,
+  supPendingApprovals:     (id) => `/api/supervisor/${id}/pending-approvals`,
+  supHistory:              (id) => `/api/supervisor/${id}/submissions-history`,
+  supEarnings:             (id) => `/api/supervisor/${id}/earnings`,
+  supPayout:               (id) => `/api/supervisor/${id}/payout-requests`,
+  supNotifications:        (id) => `/api/supervisor/${id}/notifications`,
+  supApprove:              (id, sid) => `/api/supervisor/${id}/submissions/${sid}/approve`,
+  supReject:               (id, sid) => `/api/supervisor/${id}/submissions/${sid}/reject`,
+  supAddDCO:               (id) => `/api/supervisor/${id}/dcos/add`,
+  supRemoveDCO:            (id, dcoid) => `/api/supervisor/${id}/dcos/${dcoid}/remove`,
+  supCreateAssignment:     (id) => `/api/supervisor/${id}/assignments/create`,
+  supUpdateAssignment:     (id, aid) => `/api/supervisor/${id}/assignments/${aid}`,
+  supDeleteAssignment:     (id, aid) => `/api/supervisor/${id}/assignments/${aid}/delete`,
+  supChatThreads:          (id) => `/api/supervisor/${id}/chat/threads`,
+  supChatMessages:         (id, tid) => `/api/supervisor/${id}/chat/threads/${tid}/messages`,
+  supChatSend:             (id, tid) => `/api/supervisor/${id}/chat/threads/${tid}/send`,
+  support:                 '/api/support/tickets',
+  supportChat:             (tid) => `/api/support/chat/${tid}`,
+};
+
+/* ════════ TIER RATES (Supervisor) ════════ */
+/* ════════ API HELPERS ════════ */
+async function apiFetch(endpoint, options = {}) {
+  try {
+    const storedToken = localStorage.getItem('enejistats_token') || localStorage.getItem('supervisor_token') || localStorage.getItem('token');
+    const authHeaders = storedToken ? { 'Authorization': 'Bearer ' + storedToken } : {};
+    const response = await fetch(endpoint, { credentials:'include', cache:'no-store', headers: { ...authHeaders, ...(options.headers || {}) }, ...options });
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        localStorage.clear(); sessionStorage.clear();
+        window.location.replace('/login');
+        const e = new Error('Session expired'); e.status = response.status; throw e;
+      }
+      const errorText = await response.text();
+      const e = new Error(`HTTP ${response.status}: ${errorText}`); e.status = response.status; throw e;
+    }
+    if (response.status === 204) return {};
+    const responseText = await response.text();
+    if (!responseText) return {};
+    try { return JSON.parse(responseText); }
+    catch { return { raw: responseText }; }
+  } catch (error) {
+    if (!error.status) console.error(`API error (${endpoint}):`, error);
+    const now = Date.now();
+    if (error.status !== 401 && error.status !== 403 && now - (window.__supervisorApiErrorAt || 0) > 5000) {
+      window.__supervisorApiErrorAt = now;
+      if (typeof showScoutNotification === 'function') showScoutNotification('A live dashboard request failed. Please refresh or try again.', 'error');
+    }
+    throw error;
+  }
+}
+async function apiFetchFormData(endpoint, formData) {
+  try {
+    const storedToken = localStorage.getItem('enejistats_token') || localStorage.getItem('supervisor_token') || localStorage.getItem('token');
+    const authHeaders = storedToken ? { 'Authorization': 'Bearer ' + storedToken } : {};
+    const response = await fetch(endpoint, { method:'POST', credentials:'include', cache:'no-store', headers: authHeaders, body:formData });
+    if (!response.ok) { const t = await response.text(); throw new Error(`HTTP ${response.status}: ${t}`); }
+    if (response.status === 204) return {};
+    const responseText = await response.text();
+    if (!responseText) return {};
+    try { return JSON.parse(responseText); }
+    catch { return { raw: responseText }; }
+  } catch (error) {
+    console.error(`API error (${endpoint}):`, error);
+    const now = Date.now();
+    if (now - (window.__supervisorApiErrorAt || 0) > 5000) {
+      window.__supervisorApiErrorAt = now;
+      if (typeof showScoutNotification === 'function') showScoutNotification('A live dashboard upload failed. Please try again.', 'error');
+    }
+    throw error;
+  }
+}
+
+/* ════════ TITLE CASE ════════ */
+function toTitleCase(str) {
+  if (!str) return '';
+  return String(str).replace(/\w\S*/g, txt => txt.charAt(0).toUpperCase() + txt.substr(1).toLowerCase());
+}
+
+/* ════════ NOTIFICATIONS ════════ */
+function showScoutNotification(message, type = 'info', duration = 5000) {
+  document.querySelectorAll('.widget-notification').forEach(el => el.remove());
+  const n = document.createElement('div');
+  n.className = `widget-notification ${type}`;
+  n.setAttribute('role', type === 'error' ? 'alert' : 'status');
+  n.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
+  const icons = { error:'exclamation-circle', success:'check-circle', warning:'exclamation-triangle', info:'info-circle' };
+  const icon = document.createElement('i');
+  icon.className = `fas fa-${icons[type] || 'info-circle'}`;
+  icon.setAttribute('aria-hidden', 'true');
+  const text = document.createElement('span');
+  text.style.marginLeft = '10px';
+  text.style.flex = '1';
+  text.textContent = String(message ?? '');
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.setAttribute('aria-label', 'Dismiss notification');
+  close.style.cssText = 'background:none;border:none;color:white;cursor:pointer;margin-left:10px';
+  const closeIcon = document.createElement('i');
+  closeIcon.className = 'fas fa-times';
+  close.setAttribute('aria-hidden', 'true');
+  close.appendChild(closeIcon);
+  close.addEventListener('click', () => n.remove());
+  n.append(icon, text, close);
+  document.body.appendChild(n);
+  setTimeout(() => { if (n.parentElement) n.remove(); }, duration);
+}
+
+
+/* ENEJISTATS REGISTER GEO CONTRACT — exact endpoint/reset semantics mirrored from register(5).html. */
+function useRegisterGeoCountries(){const [countries,setCountries]=useState([]);useEffect(()=>{let cancelled=false;const c=new AbortController();fetch('/api/public/countries',{credentials:'include',cache:'no-store',signal:c.signal}).then(r=>r.ok?r.json():Promise.reject(new Error('countries request failed'))).then(d=>{if(cancelled)return;const list=Array.isArray(d)?d:(d.countries||d.data||[]);setCountries(list.map(c=>({code:c.code||c.v||c.value||c.id,name:c.name||c.l||c.label||c.code||c.v||c.value||c.id,regionLabel:c.region_label||'State / Region',subregionLabel:c.subregion_label||'LGA / Local Area'})).filter(c=>c.code&&c.name));}).catch(e=>{if(e.name!=='AbortError')setCountries([])});return()=>{cancelled=true;c.abort()};},[]);return countries}
+function useRegisterGeoRegions(countryCode){const [items,setItems]=useState([]),[loading,setLoading]=useState(false),[label,setLabel]=useState('State / Region');useEffect(()=>{if(!countryCode){setItems([]);setLabel('State / Region');return}const c=new AbortController();setLoading(true);fetch('/api/public/countries/'+encodeURIComponent(String(countryCode).toUpperCase())+'/regions',{credentials:'include',cache:'no-store',signal:c.signal}).then(r=>r.ok?r.json():Promise.reject(new Error('regions request failed'))).then(d=>{const a=Array.isArray(d)?d:(d.regions||[]);setItems(a.map(x=>typeof x==='string'?x:(x?.name||x?.state||x?.region||'')).filter(Boolean));setLabel(d.region_label||'State / Region')}).catch(e=>{if(e.name!=='AbortError')setItems([])}).finally(()=>{if(!c.signal.aborted)setLoading(false)});return()=>c.abort()},[countryCode]);return [items,loading,label]}
+function useRegisterGeoSubregions(countryCode,region){const [items,setItems]=useState([]),[loading,setLoading]=useState(false),[label,setLabel]=useState('LGA / Local Area');useEffect(()=>{if(!countryCode||!region){setItems([]);setLabel('LGA / Local Area');return}const c=new AbortController();setLoading(true);fetch('/api/public/countries/'+encodeURIComponent(String(countryCode).toUpperCase())+'/regions/'+encodeURIComponent(region)+'/subregions',{credentials:'include',cache:'no-store',signal:c.signal}).then(r=>r.ok?r.json():Promise.reject(new Error('subregions request failed'))).then(d=>{const a=Array.isArray(d)?d:(d.subregions||[]);setItems(a.map(x=>typeof x==='string'?x:(x?.name||x?.lga||x?.subregion||'')).filter(Boolean));setLabel(d.subregion_label||'LGA / Local Area')}).catch(e=>{if(e.name!=='AbortError')setItems([])}).finally(()=>{if(!c.signal.aborted)setLoading(false)});return()=>c.abort()},[countryCode,region]);return [items,loading,label]}
+
+
+</script>
+</head><body><div id="tab-root" class="page-content"></div>
+<script>
+/* ════════ SUPERVISOR: Assignments ════════ */
+function SupervisorAssignments({ currentUser }) {
+  const [assignments, setAssignments] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [dcos, setDcos] = useState([]);
+  const [form, setForm] = useState({dcoId:'',homeTeam:'',awayTeam:'',matchDate:'',matchTime:'',venue:'',trackingScope:'Player Stats Only',notes:''});
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    const load = async () => {
+      setLoading(true);
+      try {
+        const [a, d] = await Promise.allSettled([
+          apiFetch(API_CONFIG.supAssignments(currentUser.id)),
+          apiFetch(API_CONFIG.supDCOs(currentUser.id))
+        ]);
+        if(a.status==='fulfilled') setAssignments(Array.isArray(a.value)?a.value:(a.value.assignments||[]));
+        if(d.status==='fulfilled') setDcos(Array.isArray(d.value)?d.value:(d.value.dcos||[]));
+      } catch { }
+      finally { setLoading(false); }
+    };
+    if(currentUser.id) load();
+  },[currentUser.id]);
+
+  const createAssignment = async () => {
+    if(!form.dcoId||!form.homeTeam||!form.awayTeam||!form.matchDate){showScoutNotification('Please fill required fields','warning');return;}
+    setCreating(true);
+    try {
+      const resp = await apiFetch(API_CONFIG.supCreateAssignment(currentUser.id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(form)});
+      setAssignments(prev=>[resp,...prev]);
+      setShowCreateForm(false);
+      setForm({dcoId:'',homeTeam:'',awayTeam:'',matchDate:'',matchTime:'',venue:'',trackingScope:'Player Stats Only',notes:''});
+      showScoutNotification('Assignment created!','success');
+    } catch(e) { showScoutNotification('Failed: '+e.message,'error'); }
+    finally { setCreating(false); }
+  };
+
+  const deleteAssignment = async (aid) => {
+    if(!confirm('Delete this assignment?')) return;
+    try {
+      await apiFetch(API_CONFIG.supDeleteAssignment(currentUser.id, aid),{method:'DELETE'});
+      setAssignments(prev=>prev.filter(a=>(a._id||a.id)!==aid));
+      showScoutNotification('Assignment deleted','success');
+    } catch(e) { showScoutNotification('Failed: '+e.message,'error'); }
+  };
+
+  if(loading) return h('div',{className:'empty-state'},h('div',{className:'loading-spinner',style:{width:'40px',height:'40px',margin:'0 auto 1rem',border:'3px solid rgba(0,74,173,0.3)',borderTopColor:'var(--primary)'}}),h('div',null,'Loading assignments...'));
+
+  return h('div',null,
+    h('div',{className:'section-title'},h('i',{className:'fas fa-clipboard-list'}),' Assignments'),
+    h('div',{style:{marginBottom:'1rem'}},
+      h('button',{className:'btn btn-primary',onClick:()=>setShowCreateForm(!showCreateForm)},h('i',{className:'fas fa-plus'}),' Create Assignment')
+    ),
+    showCreateForm&&h('div',{className:'card',style:{marginBottom:'1.5rem'}},
+      h('div',{className:'card-title',style:{marginBottom:'1rem'}},h('i',{className:'fas fa-plus-circle'}),' New Assignment'),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'0.75rem'}},
+        h('div',{className:'field-wrapper'},h('label',{className:'registration-label'},'Assign To (DCO) *'),
+          h('select',{className:'registration-select',value:form.dcoId,onChange:e=>setForm(p=>({...p,dcoId:e.target.value}))},
+            h('option',{value:''},'Select DCO'),
+            dcos.map(d=>h('option',{key:d._id||d.id,value:d.dco_id||d.user_id||d._id||d.id},d.name||d.full_name||d.scout_id||d.dco_id))
+          )
+        ),
+        h('div',{className:'field-wrapper'},h('label',{className:'registration-label'},'Tracking Scope'),
+          h('select',{className:'registration-select',value:form.trackingScope,onChange:e=>setForm(p=>({...p,trackingScope:e.target.value}))},
+            h('option',{value:'Player Stats Only'},'Player Stats Only'),
+            h('option',{value:'Club Stats Only'},'Club Stats Only'),
+            h('option',{value:'Player & Club Stats'},'Player & Club Stats')
+          )
+        ),
+        h('div',{className:'field-wrapper'},h('label',{className:'registration-label'},'Home Team *'),h('input',{className:'registration-input',required:true,value:form.homeTeam,onInput:e=>setForm(p=>({...p,homeTeam:e.target.value}))})),
+        h('div',{className:'field-wrapper'},h('label',{className:'registration-label'},'Away Team *'),h('input',{className:'registration-input',required:true,value:form.awayTeam,onInput:e=>setForm(p=>({...p,awayTeam:e.target.value}))})),
+        h('div',{className:'field-wrapper'},h('label',{className:'registration-label'},'Match Date *'),h('input',{className:'registration-input',type:'date',required:true,value:form.matchDate,onInput:e=>setForm(p=>({...p,matchDate:e.target.value}))})),
+        h('div',{className:'field-wrapper'},h('label',{className:'registration-label'},'Match Time'),h('input',{className:'registration-input',type:'time',value:form.matchTime,onInput:e=>setForm(p=>({...p,matchTime:e.target.value}))})),
+        h('div',{className:'field-wrapper',style:{gridColumn:'1/-1'}},h('label',{className:'registration-label'},'Venue'),h('input',{className:'registration-input',value:form.venue,onInput:e=>setForm(p=>({...p,venue:e.target.value}))})),
+        h('div',{className:'field-wrapper',style:{gridColumn:'1/-1'}},h('label',{className:'registration-label'},'Notes'),h('textarea',{className:'registration-input',style:{resize:'vertical',minHeight:'70px'},value:form.notes,onInput:e=>setForm(p=>({...p,notes:e.target.value}))}))
+      ),
+      h('div',{style:{display:'flex',gap:'0.5rem'}},
+        h('button',{className:'btn btn-primary',onClick:createAssignment,disabled:creating},creating?'Creating...':h(Fragment,null,h('i',{className:'fas fa-check'}),' Create Assignment')),
+        h('button',{className:'btn btn-secondary',onClick:()=>setShowCreateForm(false)},'Cancel')
+      )
+    ),
+    assignments.length===0
+      ?h('div',{className:'empty-state'},h('i',{className:'fas fa-clipboard'}),h('p',null,'No assignments created yet.'))
+      :assignments.map(a=>{
+          const id=a._id||a.id;
+          const matchStr=[a.homeTeam||a.home_team,a.awayTeam||a.away_team].filter(Boolean).join(' vs ')||'Unspecified Match';
+          const dcoName=toTitleCase(a.dcoName||a.dco_name||dcos.find(d=>(d.dco_id||d.user_id||d._id||d.id)===(a.dcoId||a.dco_id||a.assigned_dco_id))?.name||'');
+          const playerName=toTitleCase(a.playerName||a.player_name||'');
+          const position=toTitleCase(a.position||'');
+          const club=toTitleCase(a.club||a.club_name||'');
+          const playerLevel=toTitleCase(a.playerLevel||a.player_level||a.matchCategory||a.category||'');
+          const competition=toTitleCase(a.competition||'');
+          const matchType=toTitleCase(a.matchType||a.match_type||'');
+          const venue=toTitleCase(a.venue||'');
+          const venueAddress=a.venueAddress||a.venue_address||'';
+          const contactPhone=a.contactPhone||a.contact_phone||'';
+          const jerseyNum=a.jerseyNumber||a.jersey_number||'';
+          const reqType=(a.requestType||a.request_type||'').toLowerCase();
+          const isClub=reqType==='club'||reqType==='cs'||reqType==='club_stats';
+          const typeBadge=isClub?'CS':'PS';
+          const typeBadgeColor=isClub?'#6c5ce7':'#00b894';
+          const heatmap=a.heatmap;
+          const statusColor=a.status==='completed'?'var(--success)':a.status==='accepted'?'var(--success)':a.status==='assigned'?'var(--info)':a.status==='declined'?'var(--danger)':'var(--warning)';
+          const statusBg=a.status==='completed'?'badge-success':a.status==='accepted'?'badge-success':a.status==='assigned'?'badge-info':a.status==='declined'?'badge-danger':'badge-warning';
+          const matchDateFmt=(a.matchDate||a.match_date)?new Date(a.matchDate||a.match_date).toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short',year:'numeric'}):'—';
+
+          return h('div',{key:id,className:`assignment-card ${a.status==='assigned'?'assigned':a.status==='completed'?'completed':'pending'}`,style:{position:'relative'}},
+            // ── Header row ─────────────────────────────────────────────────
+            h('div',{style:{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:'0.5rem',flexWrap:'wrap',marginBottom:'0.6rem'}},
+              h('div',{style:{flex:1}},
+                h('div',{style:{display:'flex',alignItems:'center',gap:'6px',flexWrap:'wrap',marginBottom:'4px'}},
+                  h('span',{style:{background:typeBadgeColor,color:'white',fontSize:'0.6rem',fontWeight:800,padding:'2px 6px',borderRadius:'8px',letterSpacing:'0.04em'}},typeBadge),
+                  h('span',{style:{fontWeight:700,fontSize:'0.97rem'}},matchStr),
+                  a._assignmentSource==='admin'&&h('span',{className:'status-badge',style:{background:'#e0e7ff',color:'#3730a3',fontSize:'0.65rem'}},'Admin'),
+                  heatmap===true&&h('span',{className:'status-badge badge-warning',title:'Heatmap required'},h('i',{className:'fas fa-map'}),' Heatmap'),
+                ),
+                h('div',{style:{fontSize:'0.8rem',color:'var(--gray)'}},
+                  h('i',{className:'fas fa-calendar-alt',style:{marginRight:'4px',color:'var(--primary)'}}),matchDateFmt,
+                  (a.matchTime||a.match_time)&&h('span',null,' · '+(a.matchTime||a.match_time)),
+                  venue&&h('span',null,' · ',h('i',{className:'fas fa-map-marker-alt',style:{marginRight:'3px',color:'var(--danger)'}}),venue)
+                )
+              ),
+              h('div',{style:{display:'flex',gap:'0.35rem',alignItems:'flex-start'}},
+                h('span',{className:`status-badge ${statusBg}`},(a.status||'—').toUpperCase()),
+                h('button',{className:'btn btn-danger btn-sm',onClick:()=>deleteAssignment(id)},h('i',{className:'fas fa-trash'}))
+              )
+            ),
+            // ── Info grid ──────────────────────────────────────────────────
+            h('div',{style:{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(160px,1fr))',gap:'0.35rem 0.75rem',background:'#f8f9fa',borderRadius:'7px',padding:'0.6rem 0.75rem',fontSize:'0.8rem',marginBottom:'0.6rem'}},
+              dcoName&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'DCO: '),h('strong',null,dcoName)),
+              playerName&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Player: '),h('strong',null,playerName)),
+              position&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Position: '),position),
+              club&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Club: '),club),
+              playerLevel&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Level: '),playerLevel),
+              jerseyNum&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Jersey: '),h('strong',null,'#'+jerseyNum)),
+              competition&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Competition: '),competition),
+              matchType&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Type: '),matchType),
+              venueAddress&&h('div',{style:{gridColumn:'1/-1'}},h('span',{style:{color:'var(--gray)',fontWeight:600}},'Address: '),venueAddress),
+              contactPhone&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Contact: '),contactPhone),
+              a.trackingScope&&h('div',null,h('span',{style:{color:'var(--gray)',fontWeight:600}},'Scope: '),a.trackingScope),
+              a.notes&&h('div',{style:{gridColumn:'1/-1',fontStyle:'italic',color:'var(--gray)'}},h('i',{className:'fas fa-sticky-note',style:{marginRight:'4px'}}),a.notes)
+            )
+          );
+        })
+  );
+}
+window.__SUPERVISOR_COMPONENT__=SupervisorAssignments;
+
+(function(){
+  const root=document.getElementById('tab-root');
+  let user={}, instance=null;
+  function renderTab(){
+    const props={currentUser:user,setCurrentUser:(fn)=>{user=typeof fn==='function'?fn(user):fn;window.parent.postMessage({type:'supervisor:user-update',user},'*');renderTab();},
+      setActiveNav:(nav)=>window.parent.postMessage({type:'supervisor:navigate',nav},'*'),
+      onViewLiveMonitoring:()=>window.parent.postMessage({type:'supervisor:navigate',nav:'live-monitoring'},'*'),
+      userId:user.id,userRole:'supervisor',user:user,apiBase:`/api/supervisor/${user.id||''}`,showNotification:showScoutNotification};
+    const Component=window.__SUPERVISOR_COMPONENT__;
+    if(Component) preact.render(preact.h(Component,props),root);
+  }
+  window.addEventListener('message',e=>{
+    if(e.data&&e.data.type==='supervisor:init'){user=e.data.user||{};renderTab();}
+  });
+  window.parent.postMessage({type:'supervisor:tab-ready',tab:"sup-assignments"},'*');
+})();
+
+</script></body></html>
