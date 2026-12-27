@@ -1450,61 +1450,11 @@ def _normalise_widget_players(
 
 
 async def _validate_club_tracking_roster(club_tracking: Optional[Dict[str, Any]], match_id: str) -> None:
-    """Validate player events against the submitted XI/bench and ordered substitutions."""
-    if not club_tracking:
-        return
-    events = club_tracking.get("events") or []
-    roster_actions = {"goals", "assists", "cards", "substitutions"}
-    requires_roster = any(
-        str(event.get("metric_key") or "").lower() in roster_actions
-        or bool(event.get("player_id") or event.get("player_on_id") or event.get("player_off_id"))
-        for event in events
-    )
-    # Team-level actions such as passes and crosses deliberately carry no
-    # player identity and must remain trackable even without submitted XIs.
-    if not requires_roster:
-        return
-    rows = await _database["matchday_lineups"].find({"match_id": str(match_id)}).to_list(length=10)
-    submitted = [row for row in rows if str(row.get("status") or "").lower() in {"submitted", "accepted", "published"}]
-    if not submitted:
-        raise ValueError("Submitted club matchday lineups are required before player-attributed events can be submitted")
+    """Validate player events against the submitted XI/bench and ordered substitutions.
 
-    on_field: Dict[str, set[str]] = {"home": set(), "away": set()}
-    on_bench: Dict[str, set[str]] = {"home": set(), "away": set()}
-    for row in submitted:
-        side = str(row.get("side") or "").strip().lower()
-        if side not in on_field:
-            continue
-        lineup = row.get("lineup") or {}
-        on_field[side] = {
-            str(player.get("player_id") or player.get("id") or "").strip()
-            for player in (lineup.get("starters") or [])
-            if str(player.get("player_id") or player.get("id") or "").strip()
-        }
-        on_bench[side] = {
-            str(player.get("player_id") or player.get("id") or "").strip()
-            for player in (lineup.get("substitutes") or [])
-            if str(player.get("player_id") or player.get("id") or "").strip()
-        }
-
-    for index, event in enumerate(club_tracking.get("events") or []):
-        side = str(event.get("team") or "").lower()
-        if side not in on_field:
-            raise ValueError(f"clubTracking.events[{index}] has an invalid team side")
-        player_id = str(event.get("player_id") or "").strip()
-        if player_id and player_id not in on_field[side]:
-            raise ValueError(f"clubTracking.events[{index}] player was not on the field for {side} at that time")
-        if event.get("metric_key") == "substitutions":
-            incoming = str(event.get("player_on_id") or "").strip()
-            outgoing = str(event.get("player_off_id") or "").strip()
-            if outgoing not in on_field[side]:
-                raise ValueError(f"clubTracking.events[{index}] outgoing player is not currently on the field")
-            if incoming not in on_bench[side]:
-                raise ValueError(f"clubTracking.events[{index}] incoming player is not currently on the bench")
-            on_field[side].remove(outgoing)
-            on_bench[side].remove(incoming)
-            on_field[side].add(incoming)
-            on_bench[side].add(outgoing)
+    The lineups are looked up under every id the match is known by (see live_match_service)."""
+    import live_match_service
+    await live_match_service.validate_roster(club_tracking, match_id)
 
 
 def _normalise_club_tracking(
@@ -1620,8 +1570,10 @@ def _normalise_club_tracking(
         player_on_name = str(raw_event.get("player_on_name") or raw_event.get("playerOnName") or "").strip()
         player_off_id = str(raw_event.get("player_off_id") or raw_event.get("playerOffId") or "").strip()
         player_off_name = str(raw_event.get("player_off_name") or raw_event.get("playerOffName") or "").strip()
-        if metric_key in {"goals", "assists", "cards"} and (not player_id or not player_name):
-            raise ValueError(f"{field} requires a player_id and player_name for {metric_key}")
+        # Whether a goal, assist or card must name a player depends on the club having submitted
+        # its lineup; live_match_service.validate_roster enforces that on final submission.
+        if metric_key in {"goals", "assists", "cards"} and bool(player_id) != bool(player_name):
+            raise ValueError(f"{field} needs both player_id and player_name when a player is named")
         if metric_key == "substitutions" and (not player_on_id or not player_off_id or not player_on_name or not player_off_name):
             raise ValueError(f"{field} requires both incoming and outgoing player identities")
 
@@ -3126,6 +3078,22 @@ async def tracker_assignments(request: Request):
                 "id": assignment_id,
                 "assignmentId": assignment_id,
                 "assignment_id": assignment_id,
+                "matchId": pick(assignment_snapshot, stats_request_snapshot, ["match_id", "matchId"], default=""),
+                "match_id": pick(assignment_snapshot, stats_request_snapshot, ["match_id", "matchId"], default=""),
+                "source": pick(stats_request_snapshot, assignment_snapshot, ["source"], default=""),
+                "homeClubId": pick(stats_request_snapshot, assignment_snapshot, ["home_club_id", "home_team_id"], default=""),
+                "awayClubId": pick(stats_request_snapshot, assignment_snapshot, ["away_club_id", "away_team_id"], default=""),
+                "homeScore": pick(assignment_snapshot, stats_request_snapshot, ["home_score"], default=None),
+                "awayScore": pick(assignment_snapshot, stats_request_snapshot, ["away_score"], default=None),
+                "approvalMode": "supervisor_review" if pick(
+                    assignment_snapshot, stats_request_snapshot,
+                    ["assigned_supervisor_id", "supervisor_id"], default="") else "direct",
+                "acceptedAt": pick(assignment_snapshot, stats_request_snapshot, ["accepted_at"], default=""),
+                "completedAt": pick(assignment_snapshot, stats_request_snapshot, ["completed_at", "submitted_at"], default="")
+                if str(assignment_snapshot.get("status") or "").lower() in ("completed", "pending_approval") else "",
+                "notTrackedReason": pick(assignment_snapshot, stats_request_snapshot, ["not_tracked_reason"], default=""),
+                "rejectionReason": pick(assignment_snapshot, stats_request_snapshot,
+                                        ["rejection_reason", "review_notes", "reason"], default=""),
                 "_id": assignment_snapshot.get("_id") or "",
                 "reference_id": pick(
                     stats_request_snapshot,
@@ -3751,6 +3719,8 @@ async def accept_assignment(request: Request, payload: AssignmentDecision):
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Assignment not found or not yours")
+    import live_match_service
+    await live_match_service.notify_assignment_decision(await _current_tracker_user(request), assignment_id, True)
     return JSONResponse({"success": True, "message": "Assignment accepted successfully!"})
 
 
@@ -3823,6 +3793,9 @@ async def decline_assignment(request: Request, payload: AssignmentDecision):
         )
         if not updated:
             raise HTTPException(status_code=404, detail="Assignment not found or not yours")
+    import live_match_service
+    await live_match_service.notify_assignment_decision(
+        await _current_tracker_user(request), assignment_id, False, payload.reason or "")
     await _release_declined_request(assignment_id, identifier)
     return JSONResponse({"success": True, "message": "Assignment declined successfully!"})
 
@@ -4277,6 +4250,9 @@ async def submit_widget_stats(id: str, request: Request, payload: WidgetSubmitRe
                 {"user_id": id, "is_active": True},
                 {"$set": {"is_active": False, "updated_at": now}},
             )
+        # Final score, lineup players' records, live feed and notifications (never fails the submission).
+        import live_match_service
+        await live_match_service.on_final_submission(record, id)
         return _submission_result_response(record, submission_key)
 
 

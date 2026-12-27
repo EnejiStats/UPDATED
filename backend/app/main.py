@@ -2542,6 +2542,8 @@ async def lifespan(app: FastAPI):
             try:
                 await mongo_client.admin.command("ping")
                 await initialize_collections()
+                if globals().get("_live_match") is not None:
+                    await _live_match.ensure_indexes()
                 # Load the single persisted pricing configuration into the shared
                 # pricing service before seed-dependent workflows start.
                 pricing_doc = await platform_settings_collection.find_one({"key": "platform"})
@@ -2697,7 +2699,6 @@ _APP_DIR = Path(__file__).resolve().parent
 _BASE_DIR = _APP_DIR.parent
 _TEMPLATES_DIR = (_BASE_DIR / "templates").resolve()
 _STATIC_DIR = (_BASE_DIR / "static").resolve()
-_DCO_DASHBOARD_STATIC_DIR = (_STATIC_DIR / "dco-dashboard").resolve()
 
 # Vite build output (backend/static/dist) for the self-contained Preact dashboards.
 # Hashed file names are resolved from static/dist/.vite/manifest.json.
@@ -2754,9 +2755,6 @@ async def redirect_legacy_admin_tab(tab_name: str):
 # STATIC FILES
 # ============================================================
 
-# The single /static mount below serves the DCO dashboard's nested
-# tabs, shared scripts, and styles at /static/dco-dashboard/ as well.
-# Keep this on the existing mount to avoid duplicate static routes.
 # Content-hashed dashboard bundles: registered before the general /static
 # mount so they are served with long-lived immutable caching.
 app.mount(
@@ -2772,16 +2770,6 @@ app.mount(
 )
 
 logger.info(f"Static files mounted at '/static' -> {_STATIC_DIR}")
-if _DCO_DASHBOARD_STATIC_DIR.is_dir():
-    logger.info(
-        "DCO dashboard assets served at '/static/dco-dashboard' -> %s",
-        _DCO_DASHBOARD_STATIC_DIR,
-    )
-else:
-    logger.warning(
-        "DCO dashboard static directory is missing: %s",
-        _DCO_DASHBOARD_STATIC_DIR,
-    )
 
 # ============================================================
 # HTML SERVE HELPER
@@ -3387,10 +3375,11 @@ async def privacy_terms_page():
     return serve_html("privacy-terms.html")
 
 
-@app.get("/venues-subtab", response_class=HTMLResponse)
-@app.get("/venues-subtab.html", response_class=HTMLResponse)
+@app.get("/venues-subtab", include_in_schema=False)
+@app.get("/venues-subtab.html", include_in_schema=False)
 async def venues_subtab_page():
-    return serve_html("venues-subtab.html")
+    # Venue registration is now a native section of the DCO dashboard.
+    return RedirectResponse(url="/dco-dashboard?tab=registration&view=venue", status_code=307)
 
 
 @app.get("/cookies", response_class=HTMLResponse)
@@ -3520,10 +3509,11 @@ async def player_stats_page(request: Request):
     return serve_html("player-stats.html")
 
 
-@app.get("/stats-tracker", response_class=HTMLResponse)
-@app.get("/stats-tracker.html", response_class=HTMLResponse)
+@app.get("/stats-tracker", include_in_schema=False)
+@app.get("/stats-tracker.html", include_in_schema=False)
 async def stats_tracker_page():
-    return serve_html("stats-tracker.html")
+    # The stats tracker is now a native tab of the DCO dashboard.
+    return RedirectResponse(url="/dco-dashboard?tab=tracker", status_code=307)
 
 
 @app.get("/stats-tab", include_in_schema=False)
@@ -3537,15 +3527,17 @@ async def stats_tab_page(request: Request):
 # ACCOUNT / OPERATIONS PAGES
 # ------------------------------------------------------------
 
-@app.get("/register-subtab", response_class=HTMLResponse)
-@app.get("/register-subtab.html", response_class=HTMLResponse)
+@app.get("/register-subtab", include_in_schema=False)
+@app.get("/register-subtab.html", include_in_schema=False)
 async def register_subtab_page():
-    return serve_html("register-subtab.html")
+    # Registration is now a native tab of the DCO dashboard.
+    return RedirectResponse(url="/dco-dashboard?tab=registration", status_code=307)
 
-@app.get("/dco-finance-activity", response_class=HTMLResponse)
-@app.get("/dco-finance-activity.html", response_class=HTMLResponse)
+@app.get("/dco-finance-activity", include_in_schema=False)
+@app.get("/dco-finance-activity.html", include_in_schema=False)
 async def dco_finance_activity_page():
-    return serve_html("dco-finance-activity.html")
+    # Finance & Activity is now a native tab of the DCO dashboard.
+    return RedirectResponse(url="/dco-dashboard?tab=finance", status_code=307)
 
 
 @app.get("/payment-center", response_class=HTMLResponse)
@@ -3606,15 +3598,16 @@ async def club_matchday_lineup_page(request: Request, match_id: str = ""):
     return RedirectResponse(url="/club-dashboard?" + urlencode(params), status_code=307)
 
 
-@app.get("/dco/matchday-lineups", response_class=HTMLResponse, include_in_schema=False)
-async def dco_matchday_lineups_page(request: Request):
-    """Serve the read-only DCO lineup viewer from backend/templates."""
-    response = serve_html("dco-matchday-lineups.html")
-    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "SAMEORIGIN"
-    response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
-    return response
+@app.get("/dco/matchday-lineups", include_in_schema=False)
+async def dco_matchday_lineups_page(request: Request, match_id: str = "", assignment_id: str = ""):
+    # The lineup viewer is now part of the DCO dashboard's Assignments tab.
+    from urllib.parse import urlencode
+    params = {"tab": "assignments"}
+    if match_id:
+        params["match_id"] = match_id
+    if assignment_id:
+        params["assignment_id"] = assignment_id
+    return RedirectResponse(url="/dco-dashboard?" + urlencode(params), status_code=307)
 
 
 # ------------------------------------------------------------
@@ -3683,7 +3676,7 @@ async def scout_dashboard(request: Request):
 @app.get("/dco-dashboard", response_class=HTMLResponse)
 @app.get("/dco-dashboard.html", response_class=HTMLResponse)
 async def dco_dashboard(request: Request):
-    return serve_html("dco-dashboard.html")
+    return serve_dashboard_shell("dco")
 
 
 @app.get("/supervisor-dashboard", response_class=HTMLResponse)
@@ -4151,6 +4144,12 @@ app.include_router(_svdr.router)
 import stats_tracker_routes as _stats_tracker
 _stats_tracker._setup_dependencies(globals())
 app.include_router(_stats_tracker.router)
+
+# -- Live match feed (DCO tracker → Livescore / Match Report, WebSocket /ws/live) and DCO notifications
+import live_match_service as _live_match
+_live_match._setup_dependencies(globals())
+app.include_router(_live_match.router)
+logger.info("live_match_service mounted — %d routes", len(_live_match.router.routes))
 logger.info("stats_tracker_routes mounted — %d routes", len(_stats_tracker.router.routes))
 
 # -- Scout dashboard routes (watchlist, reports, discovery, notifications)

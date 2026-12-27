@@ -1958,6 +1958,11 @@ async def register_dco_venue(
     notes: Optional[str] = Form(None),
     registered_by_dco_id: Optional[str] = Form(None),
     registered_by_dco_name: Optional[str] = Form(None),
+    city: Optional[str] = Form(None),
+    # Captured on site by the officer. Stored so presence at the venue can be verified on match day.
+    gps_lat: Optional[str] = Form(None),
+    gps_lng: Optional[str] = Form(None),
+    gps_accuracy: Optional[str] = Form(None),
     photo: Optional[UploadFile] = File(None),
     video: Optional[UploadFile] = File(None),
 ):
@@ -2017,6 +2022,18 @@ async def register_dco_venue(
         "created_at":             now,
         "updated_at":             now,
     }
+    if _form_str(city):
+        document["city"] = _form_str(city)
+    try:
+        _lat, _lng = float(_form_str(gps_lat)), float(_form_str(gps_lng))
+        if -90 <= _lat <= 90 and -180 <= _lng <= 180 and not (_lat == 0 and _lng == 0):
+            document.update({"gps_lat": _lat, "gps_lng": _lng, "venue_gps_lat": _lat, "venue_gps_lng": _lng})
+            try:
+                document["gps_accuracy"] = float(_form_str(gps_accuracy))
+            except (TypeError, ValueError):
+                pass
+    except (TypeError, ValueError):
+        pass      # no usable fix was sent; the venue is registered without coordinates
     await venues_collection.insert_one(document)
     return JSONResponse({
         "success": True,

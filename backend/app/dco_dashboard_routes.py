@@ -479,11 +479,57 @@ async def _token_wallet_document(identifier: str) -> Dict[str, Any]:
     return wallet or {}
 
 
+_PAID_WORK = {"approved", "verified", "completed", "paid"}
+
+
+async def _work_rows(identifier: str, limit: int = 2000) -> List[Dict[str, Any]]:
+    """Every piece of work this DCO has handed in, newest first.
+
+    The stats tracker stores submissions in ``stat_submissions``; records created before
+    the tracker was normalised live in ``player_stats``. Finance and activity read both,
+    in one shape, so earnings and the submission history match what was actually tracked."""
+    rows: List[Dict[str, Any]] = []
+    tracker = _database["stat_submissions"]
+    for row in await tracker.find({"dco_id": identifier}).sort("submitted_at", -1).limit(limit).to_list(length=limit):
+        item = _serialize(row)
+        match = item.get("match") if isinstance(item.get("match"), dict) else {}
+        home = item.get("home_team") or match.get("home_team_name") or match.get("home_team") or ""
+        away = item.get("away_team") or match.get("away_team_name") or match.get("away_team") or ""
+        kind = str(item.get("tracking_type") or "full").lower()
+        is_club = kind == "club" or item.get("entity_type") == "club"
+        players = [p.get("player_name") for p in item.get("players") or [] if isinstance(p, dict) and p.get("player_name")]
+        rows.append({
+            "_id": item.get("_id"), "id": item.get("_id"), "submission_id": item.get("_id"), "source": "tracker",
+            "status": str(item.get("status") or "submitted").lower(),
+            "submitted_at": item.get("submitted_at") or item.get("created_at") or "",
+            "entity_type": "club" if is_club else "player", "tracking_type": kind,
+            "player_name": "" if is_club else (", ".join(players) or item.get("player_name") or ""),
+            "club_name": f"{home} vs {away}".strip() if is_club else "",
+            "match": {"homeTeam": home, "awayTeam": away},
+            "home_team": home, "away_team": away,
+            "home_score": match.get("home_score", item.get("home_score")),
+            "away_score": match.get("away_score", item.get("away_score")),
+            "match_date": item.get("match_date") or match.get("match_date") or "",
+            "competition": item.get("competition") or match.get("competition") or "",
+            "match_category": match.get("match_category") or item.get("player_level") or match.get("player_level") or "",
+            "player_level": item.get("player_level") or "",
+            "event_count": item.get("event_count") or 0, "player_count": item.get("player_count") or 0,
+            "reason": item.get("reason") or "", "rejection_reason": item.get("rejection_reason") or item.get("review_notes") or "",
+            "supervisor_id": item.get("supervisor_id") or "", "assignment_ids": item.get("assignment_ids") or [],
+        })
+    for row in await player_stats_collection.find({"dco_id": identifier}).sort("submitted_at", -1).limit(limit).to_list(length=limit):
+        item = _serialize(row)
+        item.setdefault("source", "legacy")
+        item["status"] = str(item.get("status") or "submitted").lower()
+        item.setdefault("entity_type", "club" if item.get("club_name") and not item.get("player_name") else "player")
+        rows.append(item)
+    rows.sort(key=lambda r: str(r.get("submitted_at") or r.get("created_at") or ""), reverse=True)
+    return rows
+
+
 async def _earnings_snapshot(identifier: str) -> Dict[str, Any]:
-    rows = await player_stats_collection.find({
-        "dco_id": identifier,
-        "status": {"$in": ["submitted", "approved", "verified", "completed", "paid"]},
-    }).sort("submitted_at", -1).limit(1000).to_list(length=1000)
+    rows = [r for r in await _work_rows(identifier, 1000)
+            if r["status"] in _PAID_WORK | {"submitted"} and r.get("tracking_type") != "reason"]
     doc = await _get_dco(identifier)
     tier = str(doc.get("tier", "1"))
     rates = DEFAULT_DCO_RATES.get(f"tier{tier}", DEFAULT_DCO_RATES.get(tier, {})) or {}
@@ -491,11 +537,10 @@ async def _earnings_snapshot(identifier: str) -> Dict[str, Any]:
     pending = 0.0
     total = 0.0
     paid = 0.0
-    for row in rows:
-        item = _serialize(row)
+    for item in rows:
         category = str(
             item.get("match_category") or item.get("player_level") or "other"
-        ).lower().replace(" ", "_")
+        ).lower().replace(" ", "_").replace("-", "_")
         amount = float(rates.get(category, rates.get("other", 500)))
         status = str(item.get("status") or "submitted").lower()
         total += amount
@@ -830,16 +875,11 @@ async def dco_submissions(
     _authorize(user, id)
     page = max(1, page)
     limit = min(100, max(1, limit))
-    query: Dict[str, Any] = {"dco_id": id}
+    serialized = await _work_rows(id)
     if status:
-        query["status"] = status
+        serialized = [row for row in serialized if row["status"] == status.lower()]
     if entity:
-        if entity.lower() == "player":
-            query["player_name"] = {"$exists": True}
-        elif entity.lower() == "club":
-            query["club_name"] = {"$exists": True}
-    rows = await player_stats_collection.find(query).sort("submitted_at", -1).to_list(length=2000)
-    serialized = [_serialize(row) for row in rows]
+        serialized = [row for row in serialized if row.get("entity_type") == entity.lower()]
     q = search.strip().lower()
     if q:
         serialized = [row for row in serialized if q in str(row).lower()]
@@ -860,12 +900,12 @@ async def dco_submissions(
 async def dco_submission_summary(id: str, request: Request):
     user = await get_current_user(request)
     _authorize(user, id)
-    rows = await player_stats_collection.find({"dco_id": id}).to_list(length=5000)
+    rows = await _work_rows(id, 5000)
     total = len(rows)
     approved = sum(1 for r in rows if str(r.get("status") or "").lower() in {"approved", "verified", "completed", "paid"})
     rejected = sum(1 for r in rows if str(r.get("status") or "").lower() in {"rejected", "declined"})
     action = sum(1 for r in rows if str(r.get("status") or "").lower() in {"resubmit_required", "needs_action", "rejected", "revision_required"})
-    pending = sum(1 for r in rows if str(r.get("status") or "").lower() in {"submitted", "pending", "under_review"})
+    pending = sum(1 for r in rows if str(r.get("status") or "").lower() in {"submitted", "pending", "under_review", "pending_approval"})
     saved = sum(1 for r in rows if r.get("saved_directly") is True or str(r.get("status") or "").lower() == "saved")
     return JSONResponse({
         "total": total,
@@ -888,6 +928,8 @@ async def dco_submission_detail(id: str, submission_id: str, request: Request):
         clauses.append({"_id": ObjectId(submission_id)})
     row = await player_stats_collection.find_one({"$and": [{"dco_id": id}, {"$or": clauses}]})
     if not row:
+        row = next((r for r in await _work_rows(id) if str(r.get("_id")) == submission_id), None)
+    if not row:
         raise HTTPException(status_code=404, detail="Submission not found")
     return JSONResponse({"submission": _serialize(row)})
 
@@ -896,83 +938,13 @@ async def dco_submission_detail(id: str, submission_id: str, request: Request):
 async def dco_earnings(id: str, request: Request):
     user = await get_current_user(request)
     _authorize(user, id)
+    snap = await _earnings_snapshot(id)
+    return JSONResponse({
+        "pending_amount": snap["pending_amount"], "paid_amount": snap["paid_amount"],
+        "total_earnings": snap["total_earnings"], "available_amount": snap["available_amount"],
+        "activities": snap["activities"], "rates": snap["rates"], "tier": snap["tier"],
+    })
 
-    rows = await player_stats_collection.find(
-        {
-            "dco_id": id,
-            "status": {
-                "$in": [
-                    "submitted",
-                    "approved",
-                    "verified",
-                    "completed",
-                ]
-            },
-        }
-    ).sort(
-        "submitted_at", -1
-    ).limit(500).to_list(length=500)
-
-    doc = await _get_dco(id)
-
-    tier = str(doc.get("tier", "1"))
-    rates = DEFAULT_DCO_RATES.get(
-        f"tier{tier}",
-        DEFAULT_DCO_RATES.get(tier, {})
-    )
-
-    activities = []
-    pending = 0.0
-
-    for row in rows:
-        item = _serialize(row)
-
-        match = item.get("match") or {}
-
-        category = str(
-            item.get("match_category")
-            or item.get("player_level")
-            or "other"
-        ).lower().replace(" ", "_")
-
-        amount = float(
-            rates.get(
-                category,
-                rates.get("other", 500)
-            )
-        )
-
-        if item.get("status") != "paid":
-            pending += amount
-
-        activities.append(
-            {
-                "match": (
-                    f"{match.get('homeTeam', '')} "
-                    f"vs {match.get('awayTeam', '')}"
-                ),
-                "entity": (
-                    item.get("player_name")
-                    or item.get("club_name")
-                    or "—"
-                ),
-                "category": category,
-                "amount": amount,
-                "status": item.get("status", "submitted"),
-                "date": (
-                    item.get("submitted_at")
-                    or item.get("created_at")
-                    or ""
-                ),
-            }
-        )
-
-    return JSONResponse(
-        {
-            "pending_amount": pending,
-            "activities": activities,
-        }
-    )
 
 @router.get("/api/dco/{id}/payout-requests")
 async def dco_payout_requests(id: str, request: Request):

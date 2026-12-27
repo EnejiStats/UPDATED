@@ -1,3 +1,68 @@
+# Fix notes — DCO dashboard, Livescore and Match Report rebuild
+
+## DCO dashboard (rebuilt in the same pattern as the Player, Club and Admin dashboards)
+Source: backend/frontend-src/dashboards/dco/ · built to backend/static/dist/dashboards/dco/ ·
+shell: backend/templates/dco-dashboard.html. Tabs: Overview, Assignments, Stats Tracker,
+Registration, Finance & Activity, Notifications, Support.
+
+- Assignments: every card (player and club) fills Match, Player/Club, Venue and Request fields
+  from the request, the match, the venue and the player/club record. Cards are grouped by fixture.
+  Accept / Decline notify the requester and admin. "Matchday lineups" shows both clubs' sheets.
+- Stats Tracker: accepted work mounts in the tracker. A club assignment opens the club tracker;
+  up to three players of one fixture open together in the player tracker. An open match survives
+  a page reload, a lost connection and a closed tab (local copy + server draft).
+- Club tracker and lineups: the submitted lineups of both clubs load into the tracker.
+  Goal, Assist, Card and Substitution ask for the player (from the players on the field /
+  on the bench); every other button only asks for the team. A side with no lineup can still be
+  tracked by team. A second yellow sends the player off; a substituted or sent-off player can no
+  longer be picked.
+- No duplicates: the score is counted only from Goal events, each event has one id, and every
+  team counter is the count of its events — so a counter can never drift from the players' sum.
+  A retried save or submit is recognised and not stored twice.
+- Final whistle: the result is written to the match, every stats request and assignment of that
+  match, the club stats, and each lineup player who played gets goals, assists, cards and minutes
+  once. A player who was also tracked individually keeps the individual record (no double credit).
+- Notifications: DCO, player, club, admin and supervisor are notified on assignment, accept,
+  decline, kickoff, full time, submission and "could not track"; each event notifies a person once.
+- Finance & Activity, Registration (player, club, venue, bio) and Support are native tabs.
+
+## Livescore and Match Report (backend/templates, next to about.html)
+- Both pages were rewritten on one public feed: GET /api/public/live/matches,
+  GET /api/public/live/matches/{match_id} and the WebSocket /ws/live.
+- Livescore: fixtures, live matches and results by date, with filters and search. Scores, the
+  running minute, red cards and full time update without reloading.
+- Match Report: scoreboard, scorers, timeline (goals with assists, cards, substitutions),
+  team statistics, both lineups with live marks, and a player table — all from tracked data.
+- If the live connection drops, both pages reconnect and fall back to refreshing by themselves.
+- Shared files: backend/static/css/live-pages.css, backend/static/js/live-common.js.
+
+## Server (backend/app)
+- live_match_service.py (new): live match state, public feed, WebSocket, tracking context,
+  lineup validation, final-whistle propagation and notifications.
+- stats_tracker_routes.py: roster validation and final submission go through the live service;
+  assignment list returns every field the cards show.
+- dco_dashboard_routes.py: earnings and submissions read both the current and the older records.
+- auth.py: venue registration stores GPS coordinates and city.
+- main.py: mounts the live service; /stats-tracker, /register-subtab, /venues-subtab,
+  /dco-finance-activity and /dco/matchday-lineups now open the matching dashboard tab
+  (the last one used an undefined name and returned an error).
+
+## Removed (replaced by the dashboard and the two rebuilt pages)
+- backend/static/dco-dashboard/ (old iframe tabs, bridge and scripts)
+- backend/templates/stats-tracker.html (+ "stats-tracker.html main"), register-subtab.html,
+  venues-subtab.html, dco-finance-activity.html, dco-matchday-lineups.html
+- backend/static/livescore.html, backend/static/match-report.html (duplicates of the templates)
+
+## Tests
+- backend/tests/test_live_match_rules.py — score from goal events only, team counters,
+  second yellow, substitutions, minutes, team totals equal the players' sum.
+  Run from backend/:  python -m unittest discover -s tests
+
+## To rebuild the dashboards after editing frontend-src
+    cd backend && npm install && npm run build
+
+---
+
 # Fix notes (27 Dec 2026)
 
 Same architecture, same files. Changes made:
