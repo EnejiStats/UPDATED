@@ -4,9 +4,8 @@ import { useState, useMemo } from 'preact/hooks';
 import {
   DEFAULT_REGION_LABEL, DEFAULT_SUBREGION_LABEL, lc, plural, fmtDate, windowState, windowChip, teamsKey, refOf, reqStatus, fixtureStatus, fixtureVenue, fixtureLocation,
 } from './logic';
-import {
-  EmptyState, Badge, KvGrid,
-} from './ui';
+import { Badge, KvGrid } from './ui';
+import EmptyState from '../../components/EmptyState';
 
 /* ═══════════════════════════════════════════════════════════
    UPCOMING MATCHES — fixtures, club squads and stats requests in ONE list
@@ -14,7 +13,7 @@ import {
 // Capitalises each word's first letter without lowering acronyms.
 export const properCase = (v) => String(v ?? '').replace(/_/g, ' ').replace(/(^|[\s\-\/(])([a-zà-ÿ])/g, (m, gap, ch) => gap + ch.toUpperCase());
 
-export function UpcomingItem({ item, now, cancelRef, setCancelRef, onCancel, onRequest }) {
+export function UpcomingItem({ item, now, onCancel, onRequest }) {
   const [open, setOpen] = useState(false);
   const { fx, request, selection, live } = item;
   const st = fixtureStatus(fx);
@@ -29,7 +28,6 @@ export function UpcomingItem({ item, now, cancelRef, setCancelRef, onCancel, onR
   // A club's payment can only be cancelled by the club; assigned work cannot be cancelled at all.
   const clubPaid = request?.source === 'match_centre' || (request?.submitted_by_role === 'club' && request?.token_deducted !== true);
   const workStarted = !!(request?.assigned_dco_id || request?.dco_id || request?.assigned_scout_id || request?.team_completed_at || request?.kickoff_refund);
-  const confirming = !!refId && cancelRef === refId;
   const dco = request?.dco?.name ? request.dco : null;
   const cost = request?.token_cost ?? null;
   const badge = request ? { status: rStatus, text: rStatus } : { status: st === 'cancelled' ? 'cancelled' : st === 'scheduled' ? 'assigned' : 'pending', text: fx.status || fx.match_status || 'Scheduled' };
@@ -78,14 +76,7 @@ export function UpcomingItem({ item, now, cancelRef, setCancelRef, onCancel, onR
           ['Tokens', cost != null ? plural(cost, 'token') : ''], ['Submitted', fmtDate(request.submitted_at || request.created_at)],
           ['Notes', properCase(request.notes)],
         ].map(([label, value, mono]) => [label, value || 'Not Provided', mono])} /> : null}
-        {confirming ? <div class="note note-amber" style="margin-top:.6rem;">
-            <div style="font-weight:700;margin-bottom:.3rem;"><i class="fas fa-triangle-exclamation"></i> Cancel this request?</div>
-            <div style="margin-bottom:.5rem;">{cost ? `The ${plural(cost, 'token')} for this request will be refunded to your available balance immediately.` : 'This request will be cancelled.'}</div>
-            <div class="row">
-              <button type="button" class="btn btn-danger btn-sm" onClick={() => onCancel(refId, cost)}><i class="fas fa-check"></i> Yes, Cancel Request</button>
-              <button type="button" class="btn btn-outline btn-sm" onClick={() => setCancelRef(null)}><i class="fas fa-arrow-left"></i> Keep It</button>
-            </div>
-          </div> : null}</> : null}
+        </> : null}
 
       <div class="fixture-actions">
         {live
@@ -93,7 +84,7 @@ export function UpcomingItem({ item, now, cancelRef, setCancelRef, onCancel, onR
               <span class="row">
                 <button type="button" class="btn btn-outline btn-sm" aria-expanded={open} onClick={() => setOpen(!open)}><i class={`fas ${open ? 'fa-chevron-up' : 'fa-chevron-down'}`}></i> {open ? 'Hide details' : 'Request details'}</button>
                 {isPending && clubPaid ? <span class="chip chip-blue" title="Only your club can cancel this request"><i class="fas fa-shield-halved"></i> Paid by your club</span> : null}
-                {isPending && !clubPaid && !workStarted && !confirming ? <button type="button" class="btn btn-outline btn-sm danger" onClick={() => setCancelRef(refId)}><i class="fas fa-times"></i> Cancel</button> : null}
+                {isPending && !clubPaid && !workStarted ? <button type="button" class="btn btn-outline btn-sm danger" onClick={() => onCancel(refId, cost)}><i class="fas fa-times"></i> Cancel</button> : null}
               </span></>
           : <><span class={`chip chip-${st === 'cancelled' ? 'red' : chip.tone}`}><i class={`fas ${chip.icon}`}></i> {st === 'cancelled' ? 'Fixture cancelled' : chip.text}</span>
               <button type="button" class="btn btn-primary btn-sm" disabled={blocked} onClick={() => onRequest(item)}>
@@ -102,7 +93,7 @@ export function UpcomingItem({ item, now, cancelRef, setCancelRef, onCancel, onR
     </div>;
 }
 
-export function UpcomingCard({ items, now, onRequest, cancelRef, setCancelRef, onCancel }) {
+export function UpcomingCard({ items, now, onRequest, onCancel }) {
   const [filter, setFilter] = useState({ search: '', view: 'all' });
   /* The "Matchday squad" view only exists once the club has actually selected this player for a match. */
   const UPCOMING_VIEWS = [['all', 'All matches'], ['open', 'Not yet requested'], ['requested', 'Stats requested'], ...(items.some((it) => it.selection) ? [['squad', 'Matchday squad']] : [])];
@@ -113,14 +104,14 @@ export function UpcomingCard({ items, now, onRequest, cancelRef, setCancelRef, o
     return { all: true, open: !it.live, requested: it.live, squad: it.selection }[filter.view];
   }), [items, filter]);
   return <section id="mc-card-upcoming" class="card" aria-labelledby="mc-title-upcoming">
-      <div class="card-title"><span id="mc-title-upcoming"><i class="fas fa-calendar-days"></i> Upcoming Matches</span><span class="mc-pill mc-pill-blue">{shown.length}</span></div>
+      <div class="card-title"><span id="mc-title-upcoming"><i class="fas fa-calendar-days"></i> Upcoming Matches</span><span class="count-pill">{shown.length}</span></div>
       {items.length ? <div class="mc-filter-grid">
         <input class="mc-search" type="search" aria-label="Search upcoming matches" placeholder="Search teams, competition, stadium or location…" value={filter.search} onInput={(e) => setFilter((p) => ({ ...p, search: e.target.value }))} />
         <select aria-label="Filter upcoming matches" value={filter.view} onChange={(e) => setFilter((p) => ({ ...p, view: e.target.value }))}>{UPCOMING_VIEWS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
         <button type="button" onClick={() => setFilter({ search: '', view: 'all' })}>Reset</button>
       </div> : null}
       {shown.length === 0
-        ? <EmptyState icon="fa-calendar-xmark" text={items.length ? 'No matches fit these filters' : 'No upcoming matches'} sub={items.length ? 'Try a different search or reset the filters.' : 'Fixtures, matchday squads and your stats requests will appear here automatically.'} />
-        : shown.map((it) => <UpcomingItem key={it.fx.match_id || refOf(it.request) || `${it.fx.match_date}|${teamsKey(it.fx)}`} item={it} now={now} onRequest={onRequest} cancelRef={cancelRef} setCancelRef={setCancelRef} onCancel={onCancel} />)}
+        ? <EmptyState icon="fa-calendar-xmark" title={items.length ? 'No matches fit these filters' : 'No upcoming matches'} hint={items.length ? 'Try a different search or reset the filters.' : 'Fixtures, matchday squads and your stats requests will appear here automatically.'} />
+        : shown.map((it) => <UpcomingItem key={it.fx.match_id || refOf(it.request) || `${it.fx.match_date}|${teamsKey(it.fx)}`} item={it} now={now} onRequest={onRequest} onCancel={onCancel} />)}
     </section>;
 }

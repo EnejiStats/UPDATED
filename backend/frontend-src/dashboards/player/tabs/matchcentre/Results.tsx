@@ -4,63 +4,17 @@ import { useState, useMemo } from 'preact/hooks';
 import {
   RESULTS_PER_PAGE, lc, uniq, fmtDate,
 } from './logic';
-import {
-  EmptyState,
-} from './ui';
+import EmptyState from '../../components/EmptyState';
+import MatrixCard from '../../components/MatrixCard';
+import { getMatchPerfBadge, getPerfClass, getResultClass } from '../../lib/matchStats';
 
 /* ═══════════════════════════════════════════════════════════
    MATCH STATS MATRIX & RECENT RESULTS
 ═══════════════════════════════════════════════════════════ */
-export const STAT_SCHEMA = [
-  { id: 'attack', title: 'ATTACK', fields: [
-    ['goals', 'Goals'], ['assists', 'Assists'], ['shots_on_target', 'Shots On Target'], ['shots_off_target', 'Shots Off Target'],
-    ['successful_dribbles', 'Succ. Dribbles'], ['unsuccessful_dribbles', 'Unsucc. Dribbles'],
-    ['successful_crosses', 'Succ. Crosses'], ['unsuccessful_crosses', 'Unsucc. Crosses'], ['fouls_won', 'Fouls Won'] ] },
-  { id: 'teamPlay', title: 'TEAM PLAY', fields: [
-    ['successful_short_passes', 'Succ. Short Pass'], ['unsuccessful_short_passes', 'Unsucc. Short Pass'],
-    ['successful_long_passes', 'Succ. Long Pass'], ['unsuccessful_long_passes', 'Unsucc. Long Pass'],
-    ['passes', 'Total Passes', ['successful_short_passes', 'unsuccessful_short_passes', 'successful_long_passes', 'unsuccessful_long_passes']], ['dispossessed', 'Dispossessed'] ] },
-  { id: 'defence', title: 'DEFENCE', fields: [
-    ['tackles_won', 'Tackles Won'], ['tackles_lost', 'Tackles Lost'], ['interceptions', 'Interceptions'], ['clearances', 'Clearances'],
-    ['aerial_duels_won', 'Aerial Duels Won'], ['aerial_duels_lost', 'Aerial Duels Lost'] ] },
-  { id: 'goalkeeping', title: 'GOALKEEPING', fields: [['saves', 'Saves'], ['goals_conceded', 'Goals Conceded'], ['clean_sheets', 'Clean Sheets'], ['penalty_saves', 'Penalty Saves']] },
-  { id: 'discipline', title: 'DISCIPLINE', fields: [['yellow_cards', 'Yellow Cards'], ['red_cards', 'Red Cards'], ['fouls_given', 'Fouls Given'], ['offsides', 'Offsides']] },
-];
-/** A field with a components list is the sum of those stats. */
-export const statValue = (stats, [key, , components]) => (components ? components.reduce((a, c) => a + (Number(stats?.[c]) || 0), 0) : stats?.[key] || 0);
-export const RESULT_GROUPS = { W: ['W', 'WIN'], L: ['L', 'LOSS'], D: ['D', 'DRAW'] };
-export const resultClass = (r) => (RESULT_GROUPS.W.includes(String(r).toUpperCase()) ? 'result-w' : RESULT_GROUPS.L.includes(String(r).toUpperCase()) ? 'result-l' : 'result-d');
-export const perfClass = (s) => (s >= 7 ? 'ps-great' : s >= 5 ? 'ps-good' : 'ps-low');
-export const perfBadge = (score) => {
-  const n = Number(score);
-  if (!n) return null;
-  const [bg, color] = n >= 7 ? ['#dcfce7', '#166534'] : n >= 5 ? ['#fef9c3', '#854d0e'] : ['#fee2e2', '#991b1b'];
-  return { label: `Perf: ${n.toFixed(1)}/10`, bg, color };
-};
-
-export function MatrixCard({ title, badge, stats, goalBreakdown }) {
-  const allZero = STAT_SCHEMA.every((cat) => cat.fields.every((f) => statValue(stats, f) === 0));
-  return <div class="matrix-card">
-      <div class="matrix-card-hd">
-        <div class="matrix-card-title">{title}</div>
-        {badge ? <span class="matrix-badge" style={{ background: badge.bg, color: badge.color, borderColor: badge.bg }}>{badge.label}</span> : null}
-      </div>
-      <div class="matrix-card-body">
-        {STAT_SCHEMA.map((cat) => <div key={cat.id} class={`category-block category-${cat.id}`}>
-            <div class="cat-chip">{cat.title}</div>
-            <div class="fields-grid">{cat.fields.map((f) => <div key={f[0]} class="stat-field"><span class="label">{f[1]}</span><span class="value">{statValue(stats, f)}</span></div>)}</div>
-            {cat.id === 'attack' && goalBreakdown ? <div class="goal-breakdown">
-                <div class="goal-breakdown-title"><i class="fas fa-futbol"></i> Goal Breakdown</div>
-                <div class="goal-breakdown-cells">{[['Header', 'header'], ['Shot', 'shot'], ['Penalty', 'penalty']].map(([label, k]) => <div key={k} class="goal-breakdown-cell"><strong>{goalBreakdown[k] || 0}</strong><span>{label}</span></div>)}</div>
-              </div> : null}
-          </div>)}
-        {allZero ? <EmptyState icon="fa-chart-bar" text="No stats data yet" /> : null}
-      </div>
-    </div>;
-}
+export const RESULT_GROUPS = { W: ['W', 'WIN', 'WON'], L: ['L', 'LOSS', 'LOST'], D: ['D', 'DRAW'] };
 
 export const EMPTY_FILTER = { result: 'all', search: '', from: '', to: '', competition: 'all' };
-export function ResultsCard({ matches }) {
+export function ResultsCard({ matches, posGroup, failed, onRetry }) {
   const [filter, setFilter] = useState(EMPTY_FILTER);
   const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState(null);
@@ -91,7 +45,7 @@ export function ResultsCard({ matches }) {
   }, [filtered]);
 
   return <section id="mc-card-history" class="card" aria-labelledby="mc-title-history">
-      <div class="card-title"><span id="mc-title-history"><i class="fas fa-flag-checkered"></i> Recent Match Results</span><span class="mc-pill mc-pill-green">{filtered.length}</span></div>
+      <div class="card-title"><span id="mc-title-history"><i class="fas fa-flag-checkered"></i> Recent Match Results</span><span class="count-pill">{filtered.length}</span></div>
       {matches.length ? <div class="mc-filter-grid">
           <input class="mc-search" type="search" aria-label="Search match results" placeholder="Search teams, competition, venue or reference…" value={filter.search} onInput={(e) => patchFilter({ search: e.target.value })} />
           <select aria-label="Filter by result" value={filter.result} onChange={(e) => patchFilter({ result: e.target.value })}><option value="all">All results</option><option value="W">Wins</option><option value="D">Draws</option><option value="L">Losses</option></select>
@@ -107,8 +61,10 @@ export function ResultsCard({ matches }) {
           <div class="mc-stat"><strong>{summary.assists}</strong><span>Assists</span></div>
           <div class="mc-stat"><strong>{summary.rated ? (summary.perf / summary.rated).toFixed(1) : '—'}</strong><span>Avg rating</span></div>
         </div> : null}
-      {paged.length === 0
-        ? <EmptyState icon="fa-futbol" text={matches.length ? 'No matches match these filters' : 'No completed results yet'} sub={matches.length ? 'Try clearing or changing your filters.' : null} />
+      {failed && !matches.length
+        ? <EmptyState tone="error" title="Match results could not be loaded" hint="Check your connection and try again." onRetry={onRetry} />
+        : paged.length === 0
+        ? <EmptyState icon="fa-futbol" title={matches.length ? 'No matches match these filters' : 'No completed results yet'} hint={matches.length ? 'Try clearing or changing your filters.' : undefined} />
         : paged.map((m, i) => {
             const id = m.match_id || m._id || `m${i}`;
             const perf = Number(m.performance_score);
@@ -119,8 +75,8 @@ export function ResultsCard({ matches }) {
                 <div class="match-card-header">
                   <span class="match-teams-display">{m.home_team || 'Home team'} vs {m.away_team || 'Away team'}</span>
                   <span class="match-score-display">{m.home_score ?? '?'} – {m.away_score ?? '?'}</span>
-                  <span class={`result-badge ${resultClass(m.result)}`}>{m.result || '?'}</span>
-                  {perf ? <span class={`perf-score ${perfClass(perf)}`}>{perf.toFixed(1)}/10</span> : null}
+                  <span class={`result-badge ${getResultClass(m.result)}`}>{m.result || '?'}</span>
+                  {perf ? <span class={`perf-score ${getPerfClass(perf)}`}>{perf.toFixed(1)}/10</span> : null}
                 </div>
                 <div class="match-card-meta">
                   <span><i class="fas fa-calendar"></i> {fmtDate(m.date || m.match_date)}</span>
@@ -129,11 +85,11 @@ export function ResultsCard({ matches }) {
                   {m.stats?.goals != null || m.stats?.assists != null ? <span><i class="fas fa-futbol"></i> {m.stats?.goals != null ? `${m.stats.goals}G` : '—'} / {m.stats?.assists != null ? `${m.stats.assists}A` : '—'}</span> : null}
                   {venue ? <span><i class="fas fa-location-dot"></i> {venue}</span> : null}
                 </div>
-                {expanded === id ? <div class="match-expanded" onClick={(e) => e.stopPropagation()}><MatrixCard title="Match Stats" stats={m.stats || {}} goalBreakdown={m.goal_breakdown || null} badge={perfBadge(m.performance_score)} /></div> : null}
+                {expanded === id ? <div class="match-expanded" onClick={(e) => e.stopPropagation()}><MatrixCard title="Match Stats" stats={m.stats || {}} goalBreakdown={m.goal_breakdown || null} performanceBadge={getMatchPerfBadge(m.performance_score)} posGroup={posGroup} /></div> : null}
               </div>;
           })}
       {pages > 1 ? <div class="pagination">
-          <button type="button" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>Prev</button>
+          <button type="button" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>Previous</button>
           <span>Page {safePage} of {pages}</span>
           <button type="button" disabled={safePage >= pages} onClick={() => setPage(safePage + 1)}>Next</button>
         </div> : null}

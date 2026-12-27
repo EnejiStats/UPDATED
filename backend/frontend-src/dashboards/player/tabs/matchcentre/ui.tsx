@@ -1,47 +1,32 @@
 // @ts-nocheck — ported from the original EnejiStats dashboard; logic preserved line for line.
-/** Match Centre — UI primitives: badges, modal, form fields and the club/venue directory inputs. */
+/** Match Centre — UI primitives: badges, token confirmation, form fields and the club/venue directory inputs. */
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
 import {
   lc, clsx, uniq, plural, statusBadgeClass, dirNorm, dirLocation, searchRows, fetchDirRows,
   venuePatchFromRow, VENUE_BLANK, VENUE_FIELDS_BLANK, tzPatch,
 } from './logic';
-import {
-  useModalLock, useGeo,
-} from './hooks';
+import { useGeo } from './hooks';
+import ModalDrawer from '../../components/ModalDrawer';
 
 /* ═══════════════════════════════════════════════════════════
    GENERIC UI
 ═══════════════════════════════════════════════════════════ */
-export const EmptyState = ({ icon, text, sub }) => <div class="empty-state"><i class={`fas ${icon}`}></i><div>{text}</div>{sub ? <small>{sub}</small> : null}</div>;
 export const Badge = ({ status, children }) => <span class={statusBadgeClass(status)}>{children}</span>;
-export const Splash = ({ icon, color, title, text, children }) => <div class="splash"><i class={`fas ${icon}`} style={{ color }}></i><strong>{title}</strong>{text ? <span>{text}</span> : null}{children}</div>;
 
-export function Modal({ title, icon, onClose, children }) {
-  useModalLock();
-  return <div class="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class="modal-box">
-        <div class="modal-header">
-          <h3><i class={`fas ${icon}`}></i> {title}</h3>
-          <button type="button" class="modal-close" aria-label="Close" onClick={onClose}><i class="fas fa-times"></i></button>
-        </div>
-        <div class="modal-body">{children}</div>
-      </div>
-    </div>;
-}
-
+/** Token debit confirmation, shown in the same dialog every other tab uses. */
 export function TokenConfirmModal({ data, onCancel }) {
-  return <Modal title="Confirm token usage" icon="fa-coins" onClose={onCancel}>
+  return <ModalDrawer title={<><i class="fas fa-coins" aria-hidden="true"></i> Confirm token usage</>} onClose={onCancel} width={480} labelId="pd-token-confirm-title">
       <div class="token-box">
-        <div class="token-box-title"><i class="fas fa-receipt"></i> {data.title}</div>
+        <div class="token-box-title"><i class="fas fa-receipt" aria-hidden="true"></i> {data.title}</div>
         <div style="font-size:.8rem;margin-bottom:.45rem;">{data.details}</div>
         <div class="token-line"><span>Total token cost</span><span>{plural(data.cost, 'token')}</span></div>
       </div>
-      <div style="font-size:.8rem;color:var(--text-light);margin-bottom:.8rem;">Available after this request: <strong>{plural(data.available - data.cost, 'token')}</strong></div>
-      <div class="row">
-        <button type="button" class="btn btn-primary" style="flex:1;" onClick={data.onConfirm}><i class="fas fa-check"></i> Confirm & Continue</button>
+      <p class="confirm-dialog__message">Available after this request: <strong>{plural(data.available - data.cost, 'token')}</strong></p>
+      <div class="btn-row">
         <button type="button" class="btn btn-outline" onClick={onCancel}>Cancel</button>
+        <button type="button" class="btn btn-primary" data-autofocus onClick={data.onConfirm}><i class="fas fa-check" aria-hidden="true"></i> Confirm &amp; Continue</button>
       </div>
-    </Modal>;
+    </ModalDrawer>;
 }
 
 export function KvGrid({ items }) {
