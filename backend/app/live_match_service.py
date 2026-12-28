@@ -533,7 +533,8 @@ async def notify_assignment_decision(dco: dict, assignment_id: str, accepted: bo
         if accepted:
             await notify("admin", "admin", "Assignment Accepted", f"{name} accepted the assignment for {about}.",
                          "assignment_accepted", key, extra)
-            user_id, user_type = await _requester_of(request_doc, row)
+            # Stats given by a supervisor: the player hears about them when there is something to unlock.
+            user_id, user_type = ("", "") if request_doc.get("supervisor_grant") else await _requester_of(request_doc, row)
             await notify(user_id, user_type, "Data Collection Officer Confirmed",
                          f"A data collection officer has accepted your stats tracking for {about}.",
                          "stats_request_dco_confirmed", key, extra)
@@ -655,6 +656,9 @@ async def push_live(id: str, request: Request):
             seen.add(event["id"])
             events.append(event)
     events.sort(key=lambda e: (e["match_seconds"], e["id"]))
+    if source == "player":      # locked statistics never appear on Livescore; the score still does
+        import supervisor_stats_grants
+        events = await supervisor_stats_grants.without_held(events, ctx["match_id"])
     raw_score = body.get("score") if isinstance(body.get("score"), dict) else {}
     score = score_from_events(events) if source == "club" else {
         "home": _int(raw_score.get("home")), "away": _int(raw_score.get("away"))}
@@ -846,7 +850,8 @@ async def _credit_lineup_players(record: dict, events: List[dict], lineups: Dict
                   {"status": {"$nin": ["rejected", "Rejected"]}}]}, {"_id": 1}).to_list(length=500)
     tracked: set = set()
     if own:
-        rows = await players_col.find({"submission_id": {"$in": [s["_id"] for s in own]}}, {"player_id": 1}).to_list(length=2000)
+        # A record the player still has to pay for does not replace the whole-match one.
+        rows = await players_col.find({"submission_id": {"$in": [s["_id"] for s in own]}, "payment_hold": {"$ne": True}}, {"player_id": 1}).to_list(length=2000)
         tracked = {_text(r.get("player_id")) for r in rows}
 
     sheets = player_totals(events, lineups, end_seconds)
@@ -946,8 +951,10 @@ async def _finalise(record: dict, dco_id: str) -> None:
         return
 
     if tracking_type != "club":
-        player_ids = [_text(p.get("player_id")) for p in record.get("players") or []]
+        player_ids = [_text(p.get("player_id")) for p in record.get("players") or [] if not p.get("payment_hold")]
         await _drop_derived_for(player_ids, ids)
+        import supervisor_stats_grants
+        await supervisor_stats_grants.on_submitted(record)
         names = ", ".join(_text(p.get("player_name")) for p in record.get("players") or [] if _text(p.get("player_name")))
         await notify("admin", "admin", "Player Stats Submitted",
                      f"Stats for {names or 'the assigned player(s)'} in {fixture} were submitted"
@@ -958,7 +965,7 @@ async def _finalise(record: dict, dco_id: str) -> None:
                          f"Player stats for {fixture} are waiting for your review.",
                          "submission_pending", f"submission-pending:{record.get('_id')}", extra)
         if not waiting:
-            for player in record.get("players") or []:
+            for player in [p for p in record.get("players") or [] if not p.get("payment_hold")]:
                 await notify(_text(player.get("player_id")), "player", "Your Match Stats Are Ready",
                              f"Your statistics for {fixture} have been recorded. Open your Stats page to see them.",
                              "stats_completed", f"stats-completed:{record.get('_id')}:{player.get('player_id')}", extra)

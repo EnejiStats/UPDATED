@@ -155,6 +155,7 @@ export const readSessionToken = readToken;
 export const authApi = {
   me: (signal?: AbortSignal) => apiCall<AuthUser>('/auth/me', { signal }),
   logout: () => apiCall<Dict>('/auth/logout', { method: 'POST' }),
+  changePassword: (current_password: string, new_password: string) => apiCall<Dict>('/auth/change-password', jsonBody('POST', { current_password, new_password })),
   checkEmail: (email: string, signal?: AbortSignal) => apiCall<Dict>(`/auth/check-email${query({ email })}`, { signal }),
   register: (data: FormData) => apiCall<Dict>('/auth/register', { method: 'POST', body: data }),
 };
@@ -166,6 +167,8 @@ export const profileApi = {
   registrationStats: (signal?: AbortSignal) => apiCall<Dict>('/dco/registration-stats', { signal }),
   update: (fields: { full_name?: string; phone?: string; state?: string; lga?: string; languages?: string; bio?: string; photo?: File | null }) =>
     apiCall<Dict>('/dco/update-profile', { method: 'POST', body: form(fields) }),
+  subscription: (id: string, signal?: AbortSignal) => apiCall<Dict>(`${dco(id)}/subscription`, { signal }),
+  subscriptionHistory: (id: string, signal?: AbortSignal) => apiCall<Dict[]>(`${dco(id)}/subscription/history`, { signal }),
   availability: (available: boolean) => apiCall<{ success: boolean; is_available: boolean }>('/dco/update-availability', { method: 'POST', body: form({ available: String(available) }) }),
 };
 
@@ -211,6 +214,7 @@ export const financeApi = {
   payouts: (id: string, signal?: AbortSignal) => apiCall<{ requests: Dict[] }>(`${dco(id)}/payout-requests`, { signal }),
   requestPayout: (id: string, amount: number, idempotencyKey: string) => apiCall<Dict>(`${dco(id)}/payout-requests`, jsonBody('POST', { amount, idempotency_key: idempotencyKey })),
   withdrawalAccount: (id: string, signal?: AbortSignal) => apiCall<Dict>(`${dco(id)}/withdrawal-account`, { signal }),
+  saveWithdrawalAccount: (id: string, account: Dict) => apiCall<Dict>(`${dco(id)}/withdrawal-account`, jsonBody('PATCH', account)),
   submissions: (id: string, params: { page: number; status?: string; entity?: string; search?: string }, signal?: AbortSignal) =>
     apiCall<{ items: Submission[]; total: number; totalPages: number }>(`${dco(id)}/submissions${query({ ...params, limit: 10 })}`, { signal }),
   submissionSummary: (id: string, signal?: AbortSignal) => apiCall<Dict>(`${dco(id)}/submissions/summary`, { signal }),

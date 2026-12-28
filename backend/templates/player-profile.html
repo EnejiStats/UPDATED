@@ -285,7 +285,7 @@ body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
       <div class="header-inner">
         <${Logo}/>
         <nav class="nav-desktop">
-          <a href="/">Home</a><a href="/about.html">About</a>
+          <a href="/">Home</a><a href="/about.html">About</a><a href="/livescore">Livescore</a>
           <div class="dropdown">
             <a href="#" class="active">Stats Area <i class="fas fa-chevron-down" style="font-size:0.65rem"/></a>
             <div class="dropdown-menu"><a href="/browse.html">Browse</a></div>
@@ -301,6 +301,7 @@ body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
         <div class="mobile-nav-top"><${Logo}/><button class="close-btn" onClick=${()=>setOpen(false)}><i class="fas fa-times"/></button></div>
         <a href="/" onClick=${()=>setOpen(false)}>Home</a>
         <a href="/about.html" onClick=${()=>setOpen(false)}>About</a>
+        <a href="/livescore" onClick=${()=>setOpen(false)}>Livescore</a>
         <a href="/browse.html" onClick=${()=>setOpen(false)}>Browse</a>
         <a href="/leaderboard.html" onClick=${()=>setOpen(false)}>Leaderboard</a>
         <a href="/competitions.html" onClick=${()=>setOpen(false)}>Competitions &amp; Trials</a>

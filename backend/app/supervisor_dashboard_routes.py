@@ -9,7 +9,7 @@ data) live in supervisor_ops.py; pay rules live in pay_rules.py.
     GET    /api/supervisor/{sid}/overview
     GET    /api/supervisor/{sid}/live-monitoring
     GET    /api/supervisor/{sid}/matches                      GET .../matches/{match_id}
-    POST   /api/supervisor/{sid}/matches/{match_id}/assign | recruit | release
+    POST   /api/supervisor/{sid}/matches/{match_id}/assign | give-stats | recruit | release
     GET    /api/supervisor/{sid}/assignments                  POST .../assignments/create
     POST   /api/supervisor/{sid}/assignments/{aid}/withdraw | send
     DELETE /api/supervisor/{sid}/assignments/{aid}/delete
@@ -40,6 +40,7 @@ from pydantic import BaseModel, Field
 
 import pay_rules
 import supervisor_ops as ops
+import supervisor_stats_grants as grants
 from pricing_module import adjust_token_wallet
 from stats_request_alignment import RELEASED_STATUSES, complete_assignment_work, match_is_cancelled
 
@@ -81,6 +82,7 @@ def _setup_dependencies(main_globals: dict) -> None:
     if player_tokens_collection is None:
         player_tokens_collection = database["player_tokens"]
     ops.setup(main_globals)
+    grants.setup(main_globals)
     _DEPS_READY = True
 
 
@@ -275,8 +277,8 @@ async def supervisor_matches(supervisor_id: str, request: Request):
 
 @router.get("/supervisor/{supervisor_id}/matches/{match_id}")
 async def supervisor_match(supervisor_id: str, match_id: str, request: Request):
-    _, aliases, _ = await _identity(request, supervisor_id)
-    return _json(await ops.match_detail(aliases, match_id))
+    sid, aliases, _ = await _identity(request, supervisor_id)
+    return _json(await ops.match_detail(aliases, match_id, sid))
 
 
 class AssignBody(BaseModel):
@@ -296,6 +298,21 @@ async def supervisor_assign(supervisor_id: str, match_id: str, request: Request,
     sid, aliases, _ = await _identity(request, supervisor_id)
     return _json(await ops.assign(request, sid, aliases, match_id, body.dco_id, body.player_ids, body.team,
                                   (body.notes or "").strip()))
+
+
+class GiveStatsBody(BaseModel):
+    dco_id: str
+    player_id: str
+    heatmap: bool = False
+    notes: Optional[str] = Field(default="", max_length=500)
+
+
+@router.post("/supervisor/{supervisor_id}/matches/{match_id}/give-stats")
+async def supervisor_give_stats(supervisor_id: str, match_id: str, request: Request, body: GiveStatsBody):
+    """Track one player who has no stats request. The player pays before seeing the statistics."""
+    sid, aliases, supervisor = await _identity(request, supervisor_id)
+    return _json(await ops.give_stats(request, sid, aliases, ops.person_name(supervisor), match_id, body.dco_id,
+                                      body.player_id.strip(), body.heatmap, (body.notes or "").strip()))
 
 
 @router.post("/supervisor/{supervisor_id}/matches/{match_id}/recruit")
@@ -512,7 +529,7 @@ async def _tell_about_review(sub: dict, approved: bool, notes: str) -> None:
     rows = await database["stat_submission_players"].find({"submission_id": sub.get("_id")}).to_list(length=200)
     for row in rows:
         pid = ops.text(row.get("player_id"))
-        if not pid:
+        if not pid or row.get("grant_request_id"):      # locked stats: supervisor_stats_grants tells the player
             continue
         kind, key = "stats_completed", f"stats-approved:{sid}:{pid}"
         aid = ops.text(row.get("assignment_id"))
@@ -561,6 +578,11 @@ async def approve_submission(supervisor_id: str, submission_id: str, request: Re
     for aid in live:
         await database["dco_assignments"].update_one(
             ops.id_clauses(aid, "assignment_id"), {"$set": {"status": "completed", "approved_at": now, "updated_at": now}})
+    # Locked player statistics: takes the player's tokens, or asks for them, before the request closes.
+    try:
+        await grants.on_reviewed(sub, True)
+    except Exception:
+        logger.exception("Supervisor-given stats of submission %s were not charged; the sweep retries", sub["_id"])
     for aid in live:      # approval finishes the stats request too, which settles its tokens
         try:
             result = await complete_assignment_work(
@@ -608,6 +630,7 @@ async def reject_submission(supervisor_id: str, submission_id: str, request: Req
                           {"status": "pending_approval"}]},
                 {"$set": {"status": "accepted", "review_status": "returned", "rejection_reason": notes,
                           "rejected_at": now, "updated_at": now}})
+    await grants.on_reviewed(sub, False)
     match_id = ops.first(sub, "match_id")
     if match_id:
         await database["live_matches"].update_one(

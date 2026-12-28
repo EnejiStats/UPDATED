@@ -35,6 +35,7 @@ from zoneinfo import ZoneInfo
 from bson import ObjectId
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 import account_deletion
+import supervisor_stats_grants
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from stats_request_alignment import canonical_match_id, resolve_match_id, validate_stats_window, find_duplicate_stats_request, ensure_stats_request_indexes, is_duplicate_key_error, hydrate_stats_rows, resolve_registered_venue, resolve_registered_club, player_profile_fields, sweep_expired_requests, acquire_submit_lock, find_claims, claim_fields, duplicate_claim_detail, match_is_cancelled, covers_player, cancel_own_stats_request
@@ -1884,7 +1885,7 @@ async def _load_normalized_player_matches(
 
     row_limit = max(1, min(int(limit) * 5, 1000))
     player_rows = await stat_submission_players_collection.find(
-        {"player_id": {"$in": player_ids}}
+        {"player_id": {"$in": player_ids}, **supervisor_stats_grants.VISIBLE}
     ).sort([("submission_id", -1), ("player_order", 1)]).limit(row_limit).to_list(length=row_limit)
     if not player_rows:
         return []
@@ -2207,6 +2208,7 @@ async def _ensure_player_stats_status_notifications(player: dict) -> None:
     uid = str(player.get("user_id") or pid)
     reqs = await stats_requests_collection.find({
         "$or": [{"player_id": pid}, {"player_id": uid}],
+        "supervisor_grant": {"$ne": True},      # supervisor_stats_grants.py sends its own messages
         "status": {"$in": [
             "Assigned", "assigned", "In Progress", "in_progress", "Completed", "completed",
             "Verified", "verified", "Approved", "approved", "Rejected", "rejected", "Cancelled", "cancelled",
@@ -3550,6 +3552,34 @@ async def get_player_stats_requests(uid: str, request: Request, limit: int = 50)
         if logger:
             logger.exception("get_player_stats_requests error")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================================
+# ENDPOINTS: /player/{uid}/stats/dues — stats given by a supervisor, locked until paid
+# ============================================================
+
+async def _own_player_ids(request: Request, uid: str) -> List[str]:
+    """Every ID of the signed-in player. Only the player may see or pay their own dues."""
+    user = await get_current_user(request)
+    if str(user.get("role") or "").strip().lower() != "player":
+        raise HTTPException(status_code=403, detail="Player access required")
+    doc = await _resolve_player(uid)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Player not found")
+    _authorize_player_scope(user, uid, doc)
+    return _player_identity_values(doc)
+
+
+@router.get("/player/{uid}/stats/dues")
+async def get_player_stats_dues(uid: str, request: Request):
+    ids = await _own_player_ids(request, uid)
+    return JSONResponse(MongoSerializer.serialize_value(await supervisor_stats_grants.dues(ids)))
+
+
+@router.post("/player/{uid}/stats/dues/{reference_id}/pay")
+async def pay_player_stats_due(uid: str, reference_id: str, request: Request):
+    ids = await _own_player_ids(request, uid)
+    return JSONResponse(await supervisor_stats_grants.pay(ids, reference_id))
 
 
 # ============================================================

@@ -151,11 +151,13 @@ const PAYOUT_COLUMNS: Column<Dict>[] = [
   { key: 'status', header: 'Status', render: (p) => <span class={`badge ${statusTone(text(p.status).toLowerCase())}`}>{statusLabel(text(p.status).toLowerCase())}</span> },
 ];
 
-function Earnings() {
+function Earnings({ active }: { active: boolean }) {
   const { uid, toast, goTab } = useDco();
   const earnings = useLoad((signal) => financeApi.earnings(uid, signal), [uid]);
   const payouts = useLoad((signal) => financeApi.payouts(uid, signal), [uid]);
   const account = useLoad((signal) => financeApi.withdrawalAccount(uid, signal), [uid]);
+  // A bank account saved on the Account tab counts here straight away.
+  useEffect(() => { if (active) account.reload(); }, [active]);
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
   const [key, setKey] = useState(newId);
@@ -193,7 +195,7 @@ function Earnings() {
       <div class="card">
         <div class="card-title"><i class="fas fa-money-bill-transfer" aria-hidden="true"></i> Request a Payout</div>
         {account.error ? <EmptyState tone="error" compact title="Your withdrawal account could not be loaded" onRetry={account.reload} />
-          : !hasAccount ? <EmptyState compact icon="fa-building-columns" title="No withdrawal account on file" hint="Ask support to add your bank account before requesting a payout."><button type="button" class="btn btn-sm btn-outline" style="margin-top:.5rem;" onClick={() => goTab('support')}>Contact support</button></EmptyState>
+          : !hasAccount ? <EmptyState compact icon="fa-building-columns" title="No withdrawal account on file" hint="Add your bank account before requesting a payout."><button type="button" class="btn btn-sm btn-outline" style="margin-top:.5rem;" onClick={() => goTab('account', 'bank')}>Add bank account</button></EmptyState>
           : (
             <form onSubmit={request} noValidate>
               <dl class="kv-grid"><dt class="kv-k">Bank</dt><dd class="kv-v">{text(account.data?.bank_name) || '—'}</dd><dt class="kv-k">Account</dt><dd class="kv-v dc-mono">{text(account.data?.account_number)}</dd><dt class="kv-k">Name</dt><dd class="kv-v">{text(account.data?.account_name) || '—'}</dd></dl>
@@ -293,7 +295,7 @@ export default function FinanceTab({ active }: { active: boolean }) {
         { id: 'earnings', label: 'Earnings & Payouts', icon: 'fa-sack-dollar' },
         { id: 'activity', label: 'Submissions', icon: 'fa-folder-open' },
       ]} />
-      {view === 'tokens' ? <Tokens /> : view === 'earnings' ? <Earnings /> : <Activity />}
+      {view === 'tokens' ? <Tokens /> : view === 'earnings' ? <Earnings active={active} /> : <Activity />}
     </div>
   );
 }

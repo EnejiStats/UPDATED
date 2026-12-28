@@ -150,3 +150,9 @@
 .pd-core .danger-note--info { background: #f8fafc; border-color: #e2e8f0; border-left-color: #64748b; color: #334155; }
 .pd-core .danger-note__reason { overflow-wrap: anywhere; }
 .pd-core .confirm-dialog__hint { font-size: .76rem; color: #64748b; margin-top: .3rem; }
+
+/* ── Stats locked until paid ───────────────────────────────── */
+.pd-core .dues-banner { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; background: #fffbeb; border: 1px solid #fbbf24; color: #78350f; border-radius: 10px; padding: 0.7rem 0.9rem; margin: 1rem 1rem 0; font-size: 0.85rem; }
+.pd-core .dues-banner span { flex: 1; min-width: 200px; }
+.pd-core .dues-facts { margin-bottom: 1rem; }
+.pd-core .dues-short { color: #b91c1c; font-weight: 800; }

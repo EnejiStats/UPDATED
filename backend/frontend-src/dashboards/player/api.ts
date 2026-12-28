@@ -10,7 +10,7 @@ import type {
   DeletionState,
   AuthUser, BootstrapContext, Competition, CompetitionApplication, ContactCard, ContentManagerContract,
   ContractsResponse, Dict, MatchRecord, Player, PlayerNotification, PlayerSettingsPayload,
-  StatsRequest, StatsSummaryResponse, TokenPackage, TokenWallet, Transaction, Achievement, ClubHistoryEntry,
+  StatsRequest, StatsDues, StatsSummaryResponse, TokenPackage, TokenWallet, Transaction, Achievement, ClubHistoryEntry,
 } from './types';
 
 declare global {
@@ -178,6 +178,8 @@ export const playerApi = {
   clubHistory: (uid: string, signal?: AbortSignal) => apiCall<{ club_history?: ClubHistoryEntry[] }>(`${player(uid)}/club-history`, { signal }),
 
   statsRequests: (uid: string, signal?: AbortSignal) => apiCall<{ requests?: StatsRequest[]; stats_requests?: StatsRequest[] }>(`${player(uid)}/stats/requests`, { signal }),
+  statsDues: (uid: string, signal?: AbortSignal) => apiCall<StatsDues>(`${player(uid)}/stats/dues`, { signal }),
+  payStatsDue: (uid: string, referenceId: string) => apiCall<{ success: boolean; tokens: number }>(`${player(uid)}/stats/dues/${enc(referenceId)}/pay`, { method: 'POST' }),
   submitStatsRequest: (uid: string, payload: Dict) => apiCall<Dict>(`${player(uid)}/stats/requests`, jsonBody('POST', payload)),
   cancelStatsRequest: (uid: string, refId: string) => apiCall<{ refunded?: number }>(`${player(uid)}/stats/requests/${enc(refId)}`, { method: 'DELETE' }),
 

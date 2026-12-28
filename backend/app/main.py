@@ -4092,6 +4092,9 @@ logger.info("scout_dashboard_routes mounted — %d routes", len(_sdr.router.rout
 import content_manager_dashboard_routes as _cmdr
 _cmdr._setup_dependencies(globals())
 app.include_router(_cmdr.router)
+import club_agreement_routes as _club_agreements
+_club_agreements.setup(globals())
+app.include_router(_club_agreements.router, prefix="/api")
 logger.info("content_manager_dashboard_routes mounted — %d routes", len(_cmdr.router.routes))
 
 

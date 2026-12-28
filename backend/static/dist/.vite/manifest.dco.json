@@ -1,27 +1,27 @@
 {
-  "_ModalDrawer-DWrQ5RXn.js": {
-    "file": "dashboards/dco/ModalDrawer-DWrQ5RXn.js",
+  "_ModalDrawer-C4apsn-i.js": {
+    "file": "dashboards/dco/ModalDrawer-C4apsn-i.js",
     "name": "ModalDrawer",
     "imports": [
       "frontend-src/dashboards/dco/index.tsx"
     ]
   },
-  "_SubTabs-DVfSprOS.js": {
-    "file": "dashboards/dco/SubTabs-DVfSprOS.js",
+  "_SubTabs-C4qiCH4O.js": {
+    "file": "dashboards/dco/SubTabs-C4qiCH4O.js",
     "name": "SubTabs",
     "imports": [
       "frontend-src/dashboards/dco/index.tsx"
     ]
   },
-  "_useLoad-Bijyzwlp.js": {
-    "file": "dashboards/dco/useLoad-Bijyzwlp.js",
+  "_useLoad-CBhllOWD.js": {
+    "file": "dashboards/dco/useLoad-CBhllOWD.js",
     "name": "useLoad",
     "imports": [
       "frontend-src/dashboards/dco/index.tsx"
     ]
   },
   "frontend-src/dashboards/dco/index.tsx": {
-    "file": "dashboards/dco/dco-9w3nZlRi.js",
+    "file": "dashboards/dco/dco-BF0hLr7A.js",
     "name": "dco",
     "src": "frontend-src/dashboards/dco/index.tsx",
     "isEntry": true,
@@ -32,37 +32,49 @@
       "frontend-src/dashboards/dco/tabs/RegistrationTab.tsx",
       "frontend-src/dashboards/dco/tabs/FinanceTab.tsx",
       "frontend-src/dashboards/dco/tabs/NotificationsTab.tsx",
+      "frontend-src/dashboards/dco/tabs/AccountTab.tsx",
       "frontend-src/dashboards/dco/tabs/SupportTab.tsx"
     ],
     "css": [
-      "dashboards/dco/dco-ClMAf9mb.css"
+      "dashboards/dco/dco-DlIgegxL.css"
+    ]
+  },
+  "frontend-src/dashboards/dco/tabs/AccountTab.tsx": {
+    "file": "dashboards/dco/AccountTab-CIhKWKs0.js",
+    "name": "AccountTab",
+    "src": "frontend-src/dashboards/dco/tabs/AccountTab.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "frontend-src/dashboards/dco/index.tsx",
+      "_SubTabs-C4qiCH4O.js",
+      "_useLoad-CBhllOWD.js"
     ]
   },
   "frontend-src/dashboards/dco/tabs/AssignmentsTab.tsx": {
-    "file": "dashboards/dco/AssignmentsTab-BRS92LiJ.js",
+    "file": "dashboards/dco/AssignmentsTab-BCIfjrEL.js",
     "name": "AssignmentsTab",
     "src": "frontend-src/dashboards/dco/tabs/AssignmentsTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/dco/index.tsx",
-      "_ModalDrawer-DWrQ5RXn.js",
-      "_useLoad-Bijyzwlp.js"
+      "_ModalDrawer-C4apsn-i.js",
+      "_useLoad-CBhllOWD.js"
     ]
   },
   "frontend-src/dashboards/dco/tabs/FinanceTab.tsx": {
-    "file": "dashboards/dco/FinanceTab-C_Rz7mOZ.js",
+    "file": "dashboards/dco/FinanceTab-hXja28Eh.js",
     "name": "FinanceTab",
     "src": "frontend-src/dashboards/dco/tabs/FinanceTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/dco/index.tsx",
-      "_ModalDrawer-DWrQ5RXn.js",
-      "_SubTabs-DVfSprOS.js",
-      "_useLoad-Bijyzwlp.js"
+      "_ModalDrawer-C4apsn-i.js",
+      "_SubTabs-C4qiCH4O.js",
+      "_useLoad-CBhllOWD.js"
     ]
   },
   "frontend-src/dashboards/dco/tabs/NotificationsTab.tsx": {
-    "file": "dashboards/dco/NotificationsTab-mFJDUcxV.js",
+    "file": "dashboards/dco/NotificationsTab-_-QBeP5r.js",
     "name": "NotificationsTab",
     "src": "frontend-src/dashboards/dco/tabs/NotificationsTab.tsx",
     "isDynamicEntry": true,
@@ -71,48 +83,48 @@
     ]
   },
   "frontend-src/dashboards/dco/tabs/OverviewTab.tsx": {
-    "file": "dashboards/dco/OverviewTab-BMvuKnMB.js",
+    "file": "dashboards/dco/OverviewTab-1W_0Ug7L.js",
     "name": "OverviewTab",
     "src": "frontend-src/dashboards/dco/tabs/OverviewTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/dco/index.tsx",
-      "_ModalDrawer-DWrQ5RXn.js",
-      "_useLoad-Bijyzwlp.js"
+      "_ModalDrawer-C4apsn-i.js",
+      "_useLoad-CBhllOWD.js"
     ]
   },
   "frontend-src/dashboards/dco/tabs/RegistrationTab.tsx": {
-    "file": "dashboards/dco/RegistrationTab-BCFKNJyU.js",
+    "file": "dashboards/dco/RegistrationTab-Cbe5v2iU.js",
     "name": "RegistrationTab",
     "src": "frontend-src/dashboards/dco/tabs/RegistrationTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/dco/index.tsx",
-      "_SubTabs-DVfSprOS.js",
-      "_useLoad-Bijyzwlp.js"
+      "_SubTabs-C4qiCH4O.js",
+      "_useLoad-CBhllOWD.js"
     ],
     "css": [
       "dashboards/dco/RegistrationTab-CnSBt3ZW.css"
     ]
   },
   "frontend-src/dashboards/dco/tabs/SupportTab.tsx": {
-    "file": "dashboards/dco/SupportTab-BG9nEPAC.js",
+    "file": "dashboards/dco/SupportTab-Bc6OIKpJ.js",
     "name": "SupportTab",
     "src": "frontend-src/dashboards/dco/tabs/SupportTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/dco/index.tsx",
-      "_useLoad-Bijyzwlp.js"
+      "_useLoad-CBhllOWD.js"
     ]
   },
   "frontend-src/dashboards/dco/tabs/TrackerTab.tsx": {
-    "file": "dashboards/dco/TrackerTab-afXQAdsL.js",
+    "file": "dashboards/dco/TrackerTab-CymNfj5I.js",
     "name": "TrackerTab",
     "src": "frontend-src/dashboards/dco/tabs/TrackerTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/dco/index.tsx",
-      "_ModalDrawer-DWrQ5RXn.js"
+      "_ModalDrawer-C4apsn-i.js"
     ],
     "css": [
       "dashboards/dco/TrackerTab-BCXSVF9j.css"

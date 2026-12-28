@@ -11,7 +11,7 @@ import { isAbortError, isAuthError, platformApi, playerApi, redirectToLogin } fr
 import { normalizeAchievements } from '../lib/format';
 import type {
   Achievement, AgentContract, ClubHistoryEntry, Competition, ContactCard, ContentManagerContract, MatchRecord, PaymentKind,
-  Player, PlayerNotification, StatBlock, StatsRequest, StatsSummary, TabId, ToastFn, TokenPackage, TokenWallet, Transaction, YouTubeVideo,
+  Player, PlayerNotification, StatBlock, StatsDues, StatsRequest, StatsSummary, TabId, ToastFn, TokenPackage, TokenWallet, Transaction, YouTubeVideo,
 } from '../types';
 
 export interface DashboardData {
@@ -34,29 +34,30 @@ export interface DashboardData {
   contactCard: ContactCard | null;
   clubHistory: ClubHistoryEntry[];
   tokenPackages: TokenPackage[];
+  statsDues: StatsDues;
 }
 
 export type Scope =
   | 'profile' | 'stats' | 'matches' | 'tokens' | 'transactions' | 'notifications' | 'contracts' | 'contentManagerContracts'
-  | 'achievements' | 'contactCard' | 'tokenCosts' | 'competitions' | 'applications' | 'statsRequests' | 'clubHistory';
+  | 'achievements' | 'contactCard' | 'tokenCosts' | 'competitions' | 'applications' | 'statsRequests' | 'statsDues' | 'clubHistory';
 
 export const SCOPE_LABELS: Record<Scope, string> = {
   profile: 'profile', stats: 'season statistics', matches: 'match history', tokens: 'token balance', transactions: 'transactions',
   notifications: 'notifications', contracts: 'agent contracts', contentManagerContracts: 'content manager agreements',
   achievements: 'achievements', contactCard: 'contact card', tokenCosts: 'token packages', competitions: 'competitions',
-  applications: 'competition applications', statsRequests: 'stats requests', clubHistory: 'club history',
+  applications: 'competition applications', statsRequests: 'stats requests', statsDues: 'locked stats', clubHistory: 'club history',
 };
 
 const ALL_SCOPES = Object.keys(SCOPE_LABELS) as Scope[];
 /** Refreshed every 30 seconds while the tab is visible. */
-const POLL_SCOPES: Scope[] = ['notifications', 'contracts', 'contentManagerContracts', 'achievements', 'statsRequests', 'tokens', 'transactions', 'matches'];
+const POLL_SCOPES: Scope[] = ['notifications', 'contracts', 'contentManagerContracts', 'achievements', 'statsRequests', 'statsDues', 'tokens', 'transactions', 'matches'];
 const POLL_MS = 30000;
 
 const EMPTY: DashboardData = {
   player: null, tokens: { balance: 0, locked: 0 }, transactions: [], seasonStats: {}, summaryStats: {}, matchData: [],
   notifications: [], activeContract: null, contractRequests: [], contractHistory: [], contentManagerContracts: [],
   achievements: [], ytVideos: [], statsRequests: [], competitions: [], appliedCompetitionIds: [], contactCard: null,
-  clubHistory: [], tokenPackages: [],
+  clubHistory: [], tokenPackages: [], statsDues: { dues: [], available: 0, auto_charge: true },
 };
 
 const list = <T,>(value: unknown, ...keys: string[]): T[] => {
@@ -107,6 +108,7 @@ const LOADERS: Record<Scope, (uid: string, signal: AbortSignal) => Promise<Patch
   competitions: async (_uid, signal) => ({ competitions: list<Competition>(await platformApi.competitions(signal), 'competitions') }),
   applications: async (uid, signal) => ({ appliedCompetitionIds: list<string>(await playerApi.competitionApplications(uid, signal), 'competition_ids').map(String) }),
   statsRequests: async (uid, signal) => ({ statsRequests: list<StatsRequest>(await playerApi.statsRequests(uid, signal), 'requests', 'stats_requests') }),
+  statsDues: async (uid, signal) => ({ statsDues: await playerApi.statsDues(uid, signal) }),
   clubHistory: async (uid, signal) => ({ clubHistory: list<ClubHistoryEntry>(await playerApi.clubHistory(uid, signal), 'club_history') }),
 };
 

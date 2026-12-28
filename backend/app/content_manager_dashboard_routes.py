@@ -12,7 +12,7 @@ Core contract
 -------------
 * A content manager only operates on players explicitly associated with that
   manager (an accepted content management agreement), and on the registered
-  clubs those players belong to.
+  clubs with an active agreement with that manager (club_agreement_routes.py).
 * Stats requests are NOT implemented here. A request for a managed player goes
   through ``player_dashboard_routes.submit_player_stats_request`` and a request
   for a club goes through ``club_dashboard_routes.submit_club_stats_request`` —
@@ -38,6 +38,7 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
+from supervisor_stats_grants import VISIBLE as STATS_VISIBLE
 from stats_request_alignment import hydrate_stats_rows, resolve_registered_club, sweep_expired_requests
 
 # Dependency placeholders; populated by _setup_dependencies().
@@ -568,7 +569,7 @@ async def content_manager_player_stats(uid: str, request: Request, limit: int = 
     # The same persisted collections the player dashboard reads.
     rows = []
     if stat_submission_players_collection is not None and stat_submissions_collection is not None:
-        player_rows = await stat_submission_players_collection.find({"player_id": {"$in": ids}}).sort("created_at", -1).limit(max(1, min(limit * 2, 200))).to_list(length=200)
+        player_rows = await stat_submission_players_collection.find({"player_id": {"$in": ids}, **STATS_VISIBLE}).sort("created_at", -1).limit(max(1, min(limit * 2, 200))).to_list(length=200)
         sub_ids = [r.get("submission_id") for r in player_rows if r.get("submission_id") is not None]
         if sub_ids:
             submissions = await stat_submissions_collection.find({
@@ -1240,6 +1241,7 @@ async def cancel_manager_request(ref_id: str, request: Request):
         if str(req.get("manager_id") or "") not in _manager_identity(user):
             raise HTTPException(status_code=403, detail="This request belongs to the club; only the club can cancel it")
         club_uid = str(req.get("club_id") or req.get("user_id") or "")
+        await _require_manager_club(user, club_uid)
         result = _payload(await _club_channel().cancel_club_stats_request_for(club_uid, ref_id, actor=actor))
         return JSONResponse({"success": True, "refunded": int(result.get("tokens_refunded") or 0),
                              "reference_id": result.get("reference_id") or ref_id, "request_kind": "club"})
@@ -1253,48 +1255,50 @@ async def cancel_manager_request(ref_id: str, request: Request):
 # Club stats requests — submitted through the club channel
 # ---------------------------------------------------------------------------
 
-async def _manager_clubs(user: dict, managed: Optional[List[dict]] = None) -> Dict[str, dict]:
-    """The registered clubs a manager may act for: the clubs their managed players belong to."""
-    channel = _club_channel()
+async def _club_squad(club: dict, club_ids: List[str], managed_ids: Set[str]) -> List[dict]:
+    """The club's registered players, the managed ones first. The club pays for whoever is picked."""
+    squad = await _club_channel().club_squads_collection.find_one(
+        {"$or": [{"club_id": {"$in": club_ids}}, {"user_id": {"$in": club_ids}}]}) or {}
+    listed = [str(p.get("player_id")) for p in squad.get("players") or squad.get("squad") or [] if p.get("player_id")]
+    docs = await players_collection.find({"$or": [
+        {"club_id": {"$in": club_ids}}, {"current_club_id": {"$in": club_ids}}, {"player_id": {"$in": listed}},
+    ]}).limit(500).to_list(length=500)
+    rows = [{"player_id": _pid(p), "name": _name(p) or _pid(p), "photo_url": _photo(p),
+             "position": p.get("position") or p.get("preferred_position") or "", "managed": _pid(p) in managed_ids} for p in docs]
+    return sorted(rows, key=lambda p: (not p["managed"], p["name"].lower()))
+
+
+async def _manager_clubs(user: dict) -> Dict[str, dict]:
+    """The registered clubs a manager may act for: those with an active agreement with the manager."""
+    import club_agreement_routes
     clubs: Dict[str, dict] = {}
-    seen: Dict[tuple, Optional[str]] = {}
-    for player in (managed if managed is not None else await _managed_players(user)):
-        club_id, club_name = _club_id_of(player), _club_name_of(player)
-        if not club_id and not club_name:
+    agreements = await club_agreement_routes.active_agreements(list(_manager_identity(user)))
+    managed_ids = {_pid(p) for p in await _managed_players(user)} if agreements else set()
+    for agreement in agreements:
+        doc = await _club_channel()._resolve_club(str(agreement["club_id"]))
+        if not doc:
             continue
-        key = (club_id, club_name.casefold())
-        if key not in seen:
-            seen[key] = None
-            registered = await resolve_registered_club(clubs_collection, club_id, club_name)
-            doc = await channel._resolve_club(str(registered["club_id"])) if registered and registered.get("club_id") else None
-            if doc:
-                uid = str(doc.get("club_id") or doc.get("user_id") or doc.get("_id"))
-                seen[key] = uid
-                clubs.setdefault(uid, {
-                    "club_id": uid,
-                    "club_name": str(doc.get("club_name") or doc.get("full_name") or doc.get("name") or ""),
-                    "logo_url": str(doc.get("logo_url") or doc.get("logo") or doc.get("photo_url") or ""),
-                    "category": str(doc.get("club_category") or doc.get("club_level") or doc.get("category") or doc.get("level") or ""),
-                    "country": doc.get("country") or "", "state": doc.get("state") or doc.get("region") or "",
-                    "city": doc.get("city") or doc.get("town") or "",
-                    "jersey_color": str(doc.get("jersey_color") or ""),
-                    "home_ground": str(doc.get("home_ground") or doc.get("stadium_name") or ""),
-                    "players": [],
-                })
-        uid = seen.get(key)
-        if uid:
-            clubs[uid]["players"].append({
-                "player_id": _pid(player), "name": _name(player) or _pid(player),
-                "position": player.get("position") or player.get("preferred_position") or "",
-                "photo_url": _photo(player),
-            })
+        uid = str(doc.get("club_id") or doc.get("user_id") or doc.get("_id"))
+        ids = [str(doc[k]) for k in ("club_id", "user_id", "unique_id", "_id") if doc.get(k)]
+        clubs[uid] = {
+            "club_id": uid,
+            "club_name": str(doc.get("club_name") or doc.get("full_name") or doc.get("name") or ""),
+            "logo_url": str(doc.get("logo_url") or doc.get("logo") or doc.get("photo_url") or ""),
+            "category": str(doc.get("club_category") or doc.get("club_level") or doc.get("category") or doc.get("level") or ""),
+            "country": doc.get("country") or "", "state": doc.get("state") or doc.get("region") or "",
+            "city": doc.get("city") or doc.get("town") or "",
+            "jersey_color": str(doc.get("jersey_color") or ""),
+            "home_ground": str(doc.get("home_ground") or doc.get("stadium_name") or ""),
+            "contract_id": agreement["contract_id"], "contract_end_date": agreement["end_date"],
+            "players": await _club_squad(doc, ids, managed_ids),
+        }
     return clubs
 
 
 async def _require_manager_club(user: dict, club_id: str) -> dict:
     club = (await _manager_clubs(user)).get(str(club_id))
     if not club:
-        raise HTTPException(status_code=403, detail="You can only request club statistics for the registered club of a player you manage")
+        raise HTTPException(status_code=403, detail="You need an active agreement with this club before you can request its statistics")
     return club
 
 

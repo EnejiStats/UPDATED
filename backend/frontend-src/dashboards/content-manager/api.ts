@@ -7,7 +7,7 @@
  * public directory routes in main.py / public_routes.py).
  */
 import type {
-  AuthUser, BootstrapContext, CmNotification, Contract, Dict, DiscoverPlayer, LinkedMatch, ManagedClub,
+  AuthUser, BootstrapContext, ClubContract, ClubOption, CmNotification, Contract, Dict, DiscoverPlayer, LinkedMatch, ManagedClub,
   ManagedPlayer, Manager, PlayerStatsMatch, StatsRequest,
 } from './types';
 
@@ -151,6 +151,11 @@ export const cmApi = {
   createContract: (payload: Dict) => apiCall<{ contract: Contract; message?: string }>(`${cm}/contracts`, jsonBody('POST', payload)),
   terminateContract: (contractId: string, reason: string) =>
     apiCall<{ contract: Contract }>(`${cm}/contracts/${enc(contractId)}/terminate`, jsonBody('POST', { reason })),
+
+  searchClubs: (q: string, signal?: AbortSignal) => apiCall<{ clubs: ClubOption[] }>(`${cm}/search-clubs?q=${enc(q)}`, { signal }),
+  clubContracts: (signal?: AbortSignal) => apiCall<{ contracts: ClubContract[] }>(`${cm}/club-contracts`, { signal }),
+  createClubContract: (payload: Dict) => apiCall<{ contract: ClubContract }>(`${cm}/club-contracts`, jsonBody('POST', payload)),
+  terminateClubContract: (contractId: string, reason: string) => apiCall<Dict>(`${cm}/club-contracts/${enc(contractId)}/terminate`, jsonBody('POST', { reason })),
 
   notifications: (signal?: AbortSignal) => apiCall<{ notifications: CmNotification[] }>(`${cm}/notifications`, { signal }),
   markNotificationRead: (id: string) => apiCall<Dict>(`${cm}/notifications/${enc(id)}/read`, { method: 'PATCH' }),

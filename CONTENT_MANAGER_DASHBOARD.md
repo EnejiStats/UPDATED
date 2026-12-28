@@ -28,7 +28,7 @@ URL unchanged: `/content-manager-dashboard`. All API paths stay under `/api/cont
 - Player window 24 h → 3 h before kickoff; club window 48 h → 6 h.
 - Player requests are paid from the player's wallet at the player's category rate; club requests from the
   club's wallet at the club's category rate. The manager never pays.
-- A content manager may request club stats only for the registered club of a player they manage.
+- A content manager may request club stats (team or players) only for registered clubs with an active agreement with them.
 
 ## Build
 ```

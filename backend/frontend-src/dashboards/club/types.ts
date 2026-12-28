@@ -103,6 +103,12 @@ export interface Transaction extends Dict {
   created_at?: string;
 }
 
+/** GET /club/{uid}/content-manager-contracts → contracts[] */
+export interface ContentManagerAgreement {
+  contract_id: string; manager_name: string; title: string; start_date: string; end_date: string; responsibilities: string; message: string;
+  status: 'Pending' | 'Active' | 'Declined' | 'Withdrawn' | 'Terminated' | 'Expired'; verification_code?: string; termination_reason?: string; starts_later?: boolean;
+}
+
 export interface ClubNotification extends Dict {
   _id?: string;
   id?: string;

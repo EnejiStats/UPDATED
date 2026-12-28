@@ -40,8 +40,8 @@ const REQUEST_COLUMNS: Column<StatsRequest>[] = [
   { key: 'ref', header: 'Reference', render: (r) => <strong>{r.reference_id || r.request_id || '—'}</strong> },
   { key: 'fixture', header: 'Fixture', render: (r) => `${r.home_team || r.homeTeam || '—'} vs ${r.away_team || r.awayTeam || '—'}` },
   { key: 'date', header: 'Date', render: (r) => fmtDate(r.match_date || r.date) },
-  { key: 'by', header: 'Submitted By', render: (r) => (r.submitted_by_role === 'content_manager' || r.manager_id ? 'Content Manager' : 'You') },
-  { key: 'tokens', header: 'Tokens', render: (r) => r.token_cost || 0 },
+  { key: 'by', header: 'Submitted By', render: (r) => (r.supervisor_grant ? 'Supervisor' : r.submitted_by_role === 'content_manager' || r.manager_id ? 'Content Manager' : 'You') },
+  { key: 'tokens', header: 'Tokens', render: (r) => (r.grant_status === 'submitted' || r.grant_status === 'owed' ? `${r.grant_tokens} to pay` : r.token_cost || 0) },
   { key: 'status', header: 'Status', render: (r) => <span class={`badge ${requestBadge(r.status)}`}>{r.status || 'Pending'}</span> },
 ];
 

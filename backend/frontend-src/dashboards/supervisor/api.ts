@@ -150,6 +150,8 @@ export const operationsApi = {
   controlRoom: (id: string, signal?: AbortSignal) => apiCall<ControlRoom>(`${sup(id)}/live-monitoring`, { signal, timeoutMs: 45000 }),
   matches: (id: string, signal?: AbortSignal) => apiCall<{ matches: MatchCard[] }>(`${sup(id)}/matches`, { signal, timeoutMs: 45000 }),
   match: (id: string, matchId: string, signal?: AbortSignal) => apiCall<MatchDetail>(`${sup(id)}/matches/${enc(matchId)}`, { signal, timeoutMs: 45000 }),
+  giveStats: (id: string, matchId: string, data: { dco_id: string; player_id: string; heatmap: boolean }) =>
+    apiCall<Dict>(`${sup(id)}/matches/${enc(matchId)}/give-stats`, { ...jsonBody('POST', data), timeoutMs: 60000 }),
   assign: (id: string, matchId: string, data: { dco_id: string; player_ids: string[]; team: boolean; notes: string }) =>
     apiCall<Dict>(`${sup(id)}/matches/${enc(matchId)}/assign`, { ...jsonBody('POST', data), timeoutMs: 60000 }),
   recruit: (id: string, matchId: string, dcoId: string, standby: boolean) =>

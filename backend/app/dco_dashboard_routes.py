@@ -34,7 +34,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 import pay_rules
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pymongo import ReturnDocument
 
 
@@ -1029,6 +1029,54 @@ async def dco_withdrawal_account(id: str, request: Request):
             "bank_code": dco.get("bank_code", ""),
         }
     )
+
+
+class WithdrawalAccountUpdate(BaseModel):
+    bank_name: str = Field(min_length=2, max_length=120)
+    account_number: str = Field(min_length=6, max_length=34)
+    account_name: str = Field(min_length=2, max_length=120)
+
+
+@router.patch("/api/dco/{id}/withdrawal-account")
+async def update_dco_withdrawal_account(id: str, request: Request, body: WithdrawalAccountUpdate):
+    """The officer's own bank account for payouts."""
+    _authorize(await get_current_user(request), id)
+    account = {key: value.strip() for key, value in body.dict().items()}
+    if not account["account_number"].replace(" ", "").isalnum():
+        raise HTTPException(status_code=422, detail="Enter a valid account number")
+    if min(len(account["bank_name"]), len(account["account_name"])) < 2:
+        raise HTTPException(status_code=422, detail="Enter the bank name and the account name")
+    dco = await _get_dco(id)
+    # A code saved for another bank must not travel with the new account.
+    cleared = {"bank_code": ""} if account["bank_name"] != dco.get("bank_name", "") else {}
+    await dco_collection.update_one({"_id": dco["_id"]}, {"$set": {**account, **cleared, "updated_at": _now()}})
+    return JSONResponse({"message": "Bank account saved", **account})
+
+
+async def _dco_aliases(identifier: str) -> List[str]:
+    dco = await _get_dco(identifier)
+    return list({str(dco[k]) for k in ("dco_id", "data_scout_id", "user_id", "_id") if dco.get(k)})
+
+
+@router.get("/api/dco/{id}/subscription")
+async def dco_subscription(id: str, request: Request):
+    _authorize(await get_current_user(request), id)
+    row = await _database["subscriptions"].find_one({"user_id": {"$in": await _dco_aliases(id)}}, sort=[("created_at", -1)])
+    return JSONResponse(_serialize(row) if row else {"subscription_status": "NOT_REQUIRED"})
+
+
+@router.get("/api/dco/{id}/subscription/history")
+async def dco_subscription_history(id: str, request: Request):
+    _authorize(await get_current_user(request), id)
+    ids = await _dco_aliases(id)
+    rows = await _database["subscriptions"].find({"user_id": {"$in": ids}}).to_list(length=100)
+    known = {row.get("reference") for row in rows}
+    intents = await _database["payment_intents"].find(
+        {"user_id": {"$in": ids}, "paymentType": "SUBSCRIPTION",
+         "status": {"$in": ["approved", "completed", "pending"]}}).to_list(length=100)
+    rows += [row for row in intents if row.get("reference") not in known]
+    rows.sort(key=lambda row: str(row.get("created_at") or row.get("date") or ""), reverse=True)
+    return JSONResponse(_serialize(rows))
 
 
 @router.get("/api/dco/support/tickets")

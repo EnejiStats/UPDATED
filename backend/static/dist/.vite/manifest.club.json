@@ -1,50 +1,50 @@
 {
-  "_ConfirmDialog-BVTROBUS.js": {
-    "file": "dashboards/club/ConfirmDialog-BVTROBUS.js",
+  "_ConfirmDialog-B9I6KEAS.js": {
+    "file": "dashboards/club/ConfirmDialog-B9I6KEAS.js",
     "name": "ConfirmDialog",
     "imports": [
       "frontend-src/dashboards/club/index.tsx",
-      "_ModalDrawer-Dbip_yq-.js"
+      "_ModalDrawer-qg2oofTU.js"
     ]
   },
-  "_DataTable-DCrOD7Nx.js": {
-    "file": "dashboards/club/DataTable-DCrOD7Nx.js",
+  "_DataTable-Bw8vIerX.js": {
+    "file": "dashboards/club/DataTable-Bw8vIerX.js",
     "name": "DataTable",
     "imports": [
       "frontend-src/dashboards/club/index.tsx"
     ]
   },
-  "_ModalDrawer-Dbip_yq-.js": {
-    "file": "dashboards/club/ModalDrawer-Dbip_yq-.js",
+  "_ModalDrawer-qg2oofTU.js": {
+    "file": "dashboards/club/ModalDrawer-qg2oofTU.js",
     "name": "ModalDrawer",
     "imports": [
       "frontend-src/dashboards/club/index.tsx"
     ]
   },
-  "_PrintFrame-DT0rziuf.js": {
-    "file": "dashboards/club/PrintFrame-DT0rziuf.js",
+  "_PrintFrame-D1iR20u6.js": {
+    "file": "dashboards/club/PrintFrame-D1iR20u6.js",
     "name": "PrintFrame",
     "imports": [
       "frontend-src/dashboards/club/index.tsx"
     ]
   },
-  "_SubTabs-D-R67vna.js": {
-    "file": "dashboards/club/SubTabs-D-R67vna.js",
+  "_SubTabs-mtoCSk72.js": {
+    "file": "dashboards/club/SubTabs-mtoCSk72.js",
     "name": "SubTabs",
     "imports": [
       "frontend-src/dashboards/club/index.tsx"
     ]
   },
-  "_useManagement-CVwjnQaa.js": {
-    "file": "dashboards/club/useManagement-CVwjnQaa.js",
+  "_useManagement-BaA_rIXi.js": {
+    "file": "dashboards/club/useManagement-BaA_rIXi.js",
     "name": "useManagement",
     "imports": [
       "frontend-src/dashboards/club/index.tsx",
-      "_ModalDrawer-Dbip_yq-.js"
+      "_ModalDrawer-qg2oofTU.js"
     ]
   },
   "frontend-src/dashboards/club/components/PaymentWizard.tsx": {
-    "file": "dashboards/club/PaymentWizard-b3VrcrYF.js",
+    "file": "dashboards/club/PaymentWizard-CrIKmE0X.js",
     "name": "PaymentWizard",
     "src": "frontend-src/dashboards/club/components/PaymentWizard.tsx",
     "isDynamicEntry": true,
@@ -56,7 +56,7 @@
     ]
   },
   "frontend-src/dashboards/club/index.tsx": {
-    "file": "dashboards/club/club-DPeMjg_i.js",
+    "file": "dashboards/club/club-BgGLmwfD.js",
     "name": "club",
     "src": "frontend-src/dashboards/club/index.tsx",
     "isEntry": true,
@@ -72,106 +72,106 @@
       "frontend-src/dashboards/club/components/PaymentWizard.tsx"
     ],
     "css": [
-      "dashboards/club/club-D98tNtjy.css"
+      "dashboards/club/club-B-PqNsJk.css"
     ]
   },
   "frontend-src/dashboards/club/tabs/AccountTab.tsx": {
-    "file": "dashboards/club/AccountTab-anDR6ggs.js",
+    "file": "dashboards/club/AccountTab-Biy-yVfg.js",
     "name": "AccountTab",
     "src": "frontend-src/dashboards/club/tabs/AccountTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/club/index.tsx",
-      "_useManagement-CVwjnQaa.js",
-      "_SubTabs-D-R67vna.js",
-      "_ConfirmDialog-BVTROBUS.js",
-      "_ModalDrawer-Dbip_yq-.js"
+      "_useManagement-BaA_rIXi.js",
+      "_SubTabs-mtoCSk72.js",
+      "_ConfirmDialog-B9I6KEAS.js",
+      "_ModalDrawer-qg2oofTU.js"
     ]
   },
   "frontend-src/dashboards/club/tabs/MatchCentreTab.tsx": {
-    "file": "dashboards/club/MatchCentreTab-CtkCSbaE.js",
+    "file": "dashboards/club/MatchCentreTab-BAHa8oNE.js",
     "name": "MatchCentreTab",
     "src": "frontend-src/dashboards/club/tabs/MatchCentreTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/club/index.tsx",
-      "_ConfirmDialog-BVTROBUS.js",
-      "_ModalDrawer-Dbip_yq-.js"
+      "_ConfirmDialog-B9I6KEAS.js",
+      "_ModalDrawer-qg2oofTU.js"
     ],
     "css": [
       "dashboards/club/MatchCentreTab-WyFnELSC.css"
     ]
   },
   "frontend-src/dashboards/club/tabs/MediaTab.tsx": {
-    "file": "dashboards/club/MediaTab-BeN0jHdu.js",
+    "file": "dashboards/club/MediaTab-B6EJIKrf.js",
     "name": "MediaTab",
     "src": "frontend-src/dashboards/club/tabs/MediaTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/club/index.tsx",
-      "_ConfirmDialog-BVTROBUS.js",
-      "_ModalDrawer-Dbip_yq-.js",
-      "_SubTabs-D-R67vna.js"
+      "_ConfirmDialog-B9I6KEAS.js",
+      "_ModalDrawer-qg2oofTU.js",
+      "_SubTabs-mtoCSk72.js"
     ]
   },
   "frontend-src/dashboards/club/tabs/NotificationsTab.tsx": {
-    "file": "dashboards/club/NotificationsTab-8XbqHD13.js",
+    "file": "dashboards/club/NotificationsTab-DjYExEnj.js",
     "name": "NotificationsTab",
     "src": "frontend-src/dashboards/club/tabs/NotificationsTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/club/index.tsx",
-      "_DataTable-DCrOD7Nx.js",
-      "_SubTabs-D-R67vna.js"
+      "_DataTable-Bw8vIerX.js",
+      "_SubTabs-mtoCSk72.js"
     ]
   },
   "frontend-src/dashboards/club/tabs/ProfileTab.tsx": {
-    "file": "dashboards/club/ProfileTab-9EsFs_BI.js",
+    "file": "dashboards/club/ProfileTab-WEsPpypW.js",
     "name": "ProfileTab",
     "src": "frontend-src/dashboards/club/tabs/ProfileTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/club/index.tsx",
-      "_useManagement-CVwjnQaa.js",
-      "_PrintFrame-DT0rziuf.js",
-      "_ModalDrawer-Dbip_yq-.js"
+      "_useManagement-BaA_rIXi.js",
+      "_PrintFrame-D1iR20u6.js",
+      "_ModalDrawer-qg2oofTU.js"
     ]
   },
   "frontend-src/dashboards/club/tabs/SquadTab.tsx": {
-    "file": "dashboards/club/SquadTab-Dj4OMWj3.js",
+    "file": "dashboards/club/SquadTab-DLtbnCUz.js",
     "name": "SquadTab",
     "src": "frontend-src/dashboards/club/tabs/SquadTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/club/index.tsx",
-      "_PrintFrame-DT0rziuf.js",
-      "_ModalDrawer-Dbip_yq-.js"
+      "_PrintFrame-D1iR20u6.js",
+      "_ModalDrawer-qg2oofTU.js"
     ],
     "css": [
       "dashboards/club/SquadTab-ZW5YCIwX.css"
     ]
   },
   "frontend-src/dashboards/club/tabs/StatsTab.tsx": {
-    "file": "dashboards/club/StatsTab-DikM8R6K.js",
+    "file": "dashboards/club/StatsTab-DDyyeHXa.js",
     "name": "StatsTab",
     "src": "frontend-src/dashboards/club/tabs/StatsTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/club/index.tsx",
-      "_PrintFrame-DT0rziuf.js"
+      "_PrintFrame-D1iR20u6.js"
     ],
     "css": [
       "dashboards/club/StatsTab-B-vdX3MZ.css"
     ]
   },
   "frontend-src/dashboards/club/tabs/TokensTab.tsx": {
-    "file": "dashboards/club/TokensTab-CWT54wPj.js",
+    "file": "dashboards/club/TokensTab-COMWiI6r.js",
     "name": "TokensTab",
     "src": "frontend-src/dashboards/club/tabs/TokensTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/club/index.tsx",
-      "_DataTable-DCrOD7Nx.js"
+      "_DataTable-Bw8vIerX.js"
     ]
   }
 }

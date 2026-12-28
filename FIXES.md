@@ -1,3 +1,15 @@
+# Supervisor-given stats, club agreements, DCO account, Livescore link
+
+- **Supervisor-given stats** (`app/supervisor_stats_grants.py`): a supervisor assigns one player per match who has no
+  stats request, heatmap on or off. The stats stay hidden from every screen until the player's level price is deducted.
+  A player with an outstanding one cannot be given another. Tokens are taken automatically once the balance is enough;
+  set `SUPERVISOR_STATS_AUTO_CHARGE=false` to make the player confirm in the pop-up instead.
+- **Club agreements** (`app/club_agreement_routes.py`): a content manager requests stats for clubs with an active agreement;
+  the club accepts under Account > Content Manager and its wallet pays.
+- **DCO Account tab**: profile, bank account, password, subscription, as on the supervisor dashboard.
+- **Livescore** is linked from every public page. Locked player stats never appear in its events.
+- Tests: `MONGO_TEST_URI=mongodb://localhost:27017 python -m unittest discover -s tests` (from `backend/`).
+
 # Supervisor dashboard rebuild and officer–supervisor–admin alignment
 
 ## Supervisor dashboard

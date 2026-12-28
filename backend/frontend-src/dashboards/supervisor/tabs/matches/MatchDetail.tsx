@@ -8,6 +8,7 @@ import { Avatar, PresenceLabel, SectionHead, Stale, StatusChip, Tag } from '../.
 import { errorText, fixtureName, formatDate, formatTime, place, plural, titleCase } from '../../lib/format';
 import { useLoad } from '../../state/useLoad';
 import { useSupervisor } from '../../state/useSupervisor';
+import GiveStats from './GiveStats';
 import type { MatchOfficer, MatchPlayer, WorkRow, WorkStatus, MatchDetail as Detail } from '../../types';
 
 /** The request and assignment records use their own words; show the same labels as everywhere else. */
@@ -214,7 +215,7 @@ export default function MatchDetail({ matchId, active, onBack }: { matchId: stri
       </div>
 
       <div class="sv-columns">
-        <div class="sv-stack"><AssignPanel key={matchId} detail={data} onDone={reload} /></div>
+        <div class="sv-stack"><AssignPanel key={matchId} detail={data} onDone={reload} /><GiveStats key={`give-${matchId}`} detail={data} onDone={reload} /></div>
         <div class="card">
           <SectionHead icon="fa-people-group" title="Players" note={plural(players.length, 'player')} />
           {players.length === 0 ? <EmptyState compact icon="fa-users-slash" title="No players listed yet" hint="Players appear when a club submits its lineup or a statistics request arrives." /> : (

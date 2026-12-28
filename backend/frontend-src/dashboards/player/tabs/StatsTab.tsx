@@ -113,6 +113,12 @@ export default function StatsTab({ active }: { active: boolean }) {
     loadDashboardData();
   }, [loadDashboardData]);
 
+  useEffect(() => {
+    const onUnlocked = () => { loadDashboardData(true); };
+    window.addEventListener('eneji:stats-unlocked', onUnlocked);
+    return () => window.removeEventListener('eneji:stats-unlocked', onUnlocked);
+  }, [loadDashboardData]);
+
   // Returning to the tab picks up newly verified matches without a loading flash.
   const wasActive = useRef(active);
   useEffect(() => {

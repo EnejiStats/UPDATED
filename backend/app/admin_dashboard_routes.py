@@ -4007,6 +4007,10 @@ async def _create_assignment(body: AssignmentBody, request: Request, notify: boo
             for field in ("player_id", "player_name", "player_position", "player_category", "player_stat_categories", "heatmap", "match_id", "match_date", "match_time", "home_team", "away_team"):
                 if embedded_player.get(field) is not None:
                     assignment_doc[field] = embedded_player[field]
+        elif str(request_doc.get("entity_type") or "").lower() == "player":
+            for field in ("player_id", "player_name", "player_position", "player_category", "jersey_number", "supervisor_grant"):
+                if request_doc.get(field) not in (None, ""):
+                    assignment_doc[field] = request_doc[field]
         # DCO, supervisor and tracker read the assignment, so trace the profile onto it.
         if assignment_doc.get("player_id") and (embedded_player or assignment_doc.get("entity_type") == "player"):
             traced = {**assignment_doc, "entity_type": "player"}

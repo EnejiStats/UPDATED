@@ -1328,7 +1328,7 @@ async def _club_match_records(
         submission_ids = [row.get("_id") for row in raw_rows if row.get("_id") is not None]
         if include_player_data and submission_ids and stat_submission_players_collection is not None:
             player_docs = await stat_submission_players_collection.find({
-                "submission_id": {"$in": submission_ids}
+                "submission_id": {"$in": submission_ids}, "payment_hold": {"$ne": True}
             }).sort("player_order", 1).limit(5000).to_list(length=5000)
             player_event_docs = []
             if stat_events_collection is not None:
@@ -2586,7 +2586,7 @@ async def get_club_stats_requests(
         own_docs = await (
             stats_requests_collection.find(
                 {"$or": [{"club_id": uid}, {"user_id": uid}],
-                 "submitted_by_role": {"$ne": "player"}}
+                 "submitted_by_role": {"$nin": ["player", "supervisor"]}}
             )
             .sort("submitted_at", -1)
             .limit(max(1, min(limit, 200)))

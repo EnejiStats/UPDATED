@@ -234,18 +234,18 @@ export function ClubRequestCard({ ctx }) {
         <div class="card-title"><span><i class="fas fa-shield-halved"></i> Request Club Statistics</span></div>
         {ctx.clubsFailed
           ? <EmptyState tone="error" icon="fa-cloud-bolt" title="Clubs could not be loaded" hint="Check your connection and try again." onRetry={ctx.refresh} />
-          : <EmptyState icon="fa-shield-halved" title="No club is available for a club request" hint="You can request club statistics for the registered club of a player you manage. None of your managed players is registered with a club in the EnejiStats directory yet." />}
+          : <EmptyState icon="fa-shield-halved" title="No club is available for a club request" hint="Send a registered club an agreement under Agreements → Clubs. The club appears here once it accepts." />}
       </section>;
   }
 
   return <section id="cm-club-request-card" class="card" aria-labelledby="cm-title-club-request">
       <div class="card-title"><span id="cm-title-club-request"><i class="fas fa-shield-halved"></i> Request Club Statistics</span></div>
-      <div class="mc-sub">Request team statistics (and player statistics) for the registered club of a player you manage. The club's category sets the price and the club's own wallet pays.</div>
+      <div class="mc-sub">Request team statistics (and player statistics) for every registered club you have an agreement with. The club's category sets the price and the club's own wallet pays.</div>
 
       <form onSubmit={onSubmit}>
         <Section icon="fa-shield-halved" title="Club & match">
           <div class="mc-grid">
-            <Field label="Club" required hint={clubs.length === 1 ? 'The registered club of your managed players.' : 'Clubs your managed players are registered with.'}>
+            <Field label="Club" required hint="Registered clubs with an active agreement with you.">
               <Select value={clubId} options={clubs.map((c) => [c.club_id, c.club_name])} placeholder={clubs.length > 1 ? 'Select a club' : undefined} required onChange={setClubId} />
             </Field>
             <div class="mc-span-2">
@@ -301,17 +301,17 @@ export function ClubRequestCard({ ctx }) {
 
           {withPlayers ? <div class="cm-picker">
             <div class="cm-picker__title"><i class="fas fa-users"></i> Players to track <span class="count-pill">{playerIds.length}</span></div>
-            <div class="fhint" style="margin-bottom:.5rem;">{bound ? 'From the match’s submitted lineup (or its matchday squad). Players already requested are not listed.' : 'Your managed players registered with this club.'}</div>
+            <div class="fhint" style="margin-bottom:.5rem;">{bound ? 'From the match’s submitted lineup (or its matchday squad). Players already requested are not listed.' : 'All players registered with this club. The club pays for every player you select.'}</div>
             {pool.length ? <div class="cm-pick-grid" role="group" aria-label="Players to track">
               {pool.map((p) => {
                 const on = form.player_ids.includes(p.player_id);
                 return <button type="button" key={p.player_id} class={clsx('cm-pick', on && 'on')} aria-pressed={on} onClick={() => togglePlayer(p.player_id)}>
                     <Avatar name={p.name} src={p.photo_url} size={34} />
-                    <span class="cm-pick__text"><strong>{p.name}</strong><small>{[p.position, p.squad_role === 'starter' ? 'Starting XI' : p.squad_role === 'substitute' ? 'Substitute' : ''].filter(Boolean).join(' · ') || 'Player'}</small></span>
+                    <span class="cm-pick__text"><strong>{p.name}</strong><small>{[p.position, club?.players.some((c) => c.managed && String(c.player_id) === p.player_id) ? 'You manage' : '', p.squad_role === 'starter' ? 'Starting XI' : p.squad_role === 'substitute' ? 'Substitute' : ''].filter(Boolean).join(' · ') || 'Player'}</small></span>
                     <i class={`fas ${on ? 'fa-circle-check' : 'fa-circle-plus'}`} aria-hidden="true"></i>
                   </button>;
               })}
-            </div> : <div class="note note-amber"><i class="fas fa-info-circle"></i> {bound ? 'Every player selected for this match has already been requested, or no squad has been saved yet.' : 'No managed player is available for this club.'}</div>}
+            </div> : <div class="note note-amber"><i class="fas fa-info-circle"></i> {bound ? (bound.players?.length ? 'Every player selected for this match has already been requested.' : 'The club has not saved a matchday squad or lineup for this match yet. Its players can be chosen once it has.') : 'This club has no registered players yet.'}</div>}
             {coveredPlayers.map(([p, r]) => <div key={p?.player_id} class="note note-red" style="margin-top:.5rem;"><i class="fas fa-ban"></i> A stats request for this match already exists for {p?.name}{refOf(r) ? <> (Ref <strong>{refOf(r)}</strong>)</> : null}. Unselect this player to continue.</div>)}
             <div class="cm-heat-choice">
               <span class="fl">Heatmap</span>

@@ -756,11 +756,18 @@ async def settle_stats_request(doc: dict, outcome: str, *, requests, club_tokens
              "status": {"$nin": CLOSED_STATUSES if closing_unpaid else CLOSED_STATUSES[2:]}}
     if only_if:
         query = {"$and": [query, only_if]}
+    previous = await requests.find_one({"_id": doc["_id"]}) or doc
     change = {"$set": {"status": outcome, "token_settled": True, "rejection_reason": reason,
                        "closed_by": actor, "updated_at": datetime.now(timezone.utc)}}
     if closing_unpaid:
         change["$unset"] = {"claim_keys": ""}      # released in the same update that closes
-    previous = await requests.find_one({"_id": doc["_id"]}) or doc
+    if doc.get("supervisor_grant"):                # see supervisor_stats_grants.py
+        if closing_unpaid:
+            change["$set"]["grant_status"] = "void"
+            change["$unset"].update({"grant_slot_key": "", "grant_player_key": ""})
+        elif previous.get("grant_status") == "reserved":
+            change["$set"]["grant_status"] = "waived"      # closed without statistics: nothing to pay
+            change["$unset"] = {"grant_player_key": ""}
     claim = await requests.update_one(query, change)
     if claim.modified_count != 1:
         return "already_closed"
@@ -823,7 +830,9 @@ async def settle_stats_request(doc: dict, outcome: str, *, requests, club_tokens
     if failed:
         await requests.update_one({"_id": doc["_id"]}, {"$set": {
             "token_settled": False, "tokens_refunded": 0,
-            "status": previous_status}})     # stays open so it can be retried
+            "status": previous_status,
+            **{k: previous[k] for k in ("grant_status", "grant_slot_key", "grant_player_key") if k in previous}}})
+        # The request stays open so it can be retried.
         if closing_unpaid and previous.get("claim_keys"):
             await sync_claim_keys(requests, doc["_id"])
         return "wallet_failed"
@@ -1258,3 +1267,8 @@ async def _expiry_loop() -> None:
             await sweep_expired_requests()
         except Exception:
             logging.getLogger(__name__).exception("Kickoff expiry sweep failed")
+        try:
+            import supervisor_stats_grants
+            await supervisor_stats_grants.sweep()
+        except Exception:
+            logging.getLogger(__name__).exception("Supervisor-given stats sweep failed")

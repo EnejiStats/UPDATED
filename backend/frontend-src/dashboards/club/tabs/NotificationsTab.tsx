@@ -68,7 +68,7 @@ const STATS_COLUMNS: Column<Dict>[] = [
 ];
 
 export default function NotificationsTab() {
-  const { data, uid, toast, patch, reload, failed, openMatchCentre } = useDashboard();
+  const { data, uid, toast, patch, reload, failed, goTab, openMatchCentre } = useDashboard();
   const { notifications, statsRequests, matchRequests } = data;
   const [section, setSection] = useState<Section>('notifications');
   const [filter, setFilter] = useState<Filter>('all');
@@ -164,6 +164,7 @@ export default function NotificationsTab() {
                   </div>
                   {isExpanded ? (
                     <div class="notif-expanded">{text}
+                      {String(n.type || '').startsWith('content_manager_contract') ? <button type="button" class="btn btn-sm btn-primary" style="display:flex;margin-top:.65rem;" onClick={() => goTab('account', 'manager')}><i class="fas fa-arrow-right" aria-hidden="true"></i> Open agreement</button> : null}
                       {destination ? <button type="button" class="btn btn-sm btn-primary" style="display:flex;margin-top:.65rem;" onClick={() => openMatchCentre(destination.view, destination.matchId)}><i class="fas fa-arrow-right" aria-hidden="true"></i> {destination.label}</button> : null}
                     </div>
                   ) : null}

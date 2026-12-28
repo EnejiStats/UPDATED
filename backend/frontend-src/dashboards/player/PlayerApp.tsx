@@ -14,6 +14,7 @@ import EmptyState from './components/EmptyState';
 import EnejiLoader from './components/EnejiLoader';
 import ModalDrawer from './components/ModalDrawer';
 import type { PaymentWizardProps } from './components/PaymentWizard';
+import StatsDues from './components/StatsDues';
 import { ToastContainer, useToast } from './components/Toast';
 import { fmtDate, imageFallback, initialsAvatar, playerCategory, playerCategoryKey, playerFullName, playerPhoto, playerPositionDisplay, playerShortName } from './lib/format';
 import { DashboardContext, SCOPE_LABELS, usePlayerDashboard, type DashboardContextValue } from './state/usePlayerDashboard';
@@ -314,6 +315,8 @@ export default function PlayerApp() {
             ))}
           </div>
         </div>
+
+        <StatsDues />
 
         <div class="pd-page" id="pd-content" role="tabpanel" aria-labelledby={`pd-tab-${current.id}`} tabIndex={-1}>
           {/* Visited tabs stay mounted so forms and filters survive a tab switch. */}

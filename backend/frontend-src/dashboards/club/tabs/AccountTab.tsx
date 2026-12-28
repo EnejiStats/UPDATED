@@ -15,12 +15,13 @@ import SubTabs from '../components/SubTabs';
 import { badgeFallback, clubBadge, clubEmail, clubLevel, clubName, clubNickname, clubPhone, clubUid, fmtDate, imageFallback } from '../lib/format';
 import { useDashboard } from '../state/useClubDashboard';
 import { useManagement } from '../state/useManagement';
+import ContentManagers from './account/ContentManagers';
 import DangerZone from './account/DangerZone';
 import SecurityModal from './account/SecurityModal';
 import SupportPanel from './account/SupportPanel';
 
 const MAX_BADGE_BYTES = 5 * 1024 * 1024;   // enforced by POST /club/{uid}/logo
-type Section = 'settings' | 'support';
+type Section = 'settings' | 'manager' | 'support';
 interface EditForm { club_nickname: string; phone: string; whatsapp: string; club_email: string; website: string; jersey_color: string; bio: string; }
 
 export default function AccountTab({ active }: { active: boolean }) {
@@ -42,7 +43,7 @@ export default function AccountTab({ active }: { active: boolean }) {
 
   useEffect(() => {
     if (!active) return;
-    if (requestedSubTab === 'support') setSection('support');
+    if (requestedSubTab === 'support' || requestedSubTab === 'manager') setSection(requestedSubTab);
     else if (requestedSubTab === 'edit') { setSection('settings'); startEdit(); }
     else if (requestedSubTab === 'security') { setSection('settings'); setSecurityOpen(true); }
   }, [active, requestedSubTab]);
@@ -95,6 +96,7 @@ export default function AccountTab({ active }: { active: boolean }) {
     <div>
       <SubTabs label="Account sections" active={section} onChange={setSection} items={[
         { id: 'settings', label: 'Settings', icon: 'fa-gear' },
+        { id: 'manager', label: 'Content Manager', icon: 'fa-user-tie' },
         { id: 'support', label: 'Support', icon: 'fa-headset' },
       ]} />
 
@@ -188,7 +190,7 @@ export default function AccountTab({ active }: { active: boolean }) {
 
           <DangerZone active={active && section === 'settings'} accountName={`the ${name} club account`} />
         </div>
-      ) : <SupportPanel active={active && section === 'support'} />}
+      ) : section === 'manager' ? <ContentManagers active={active} /> : <SupportPanel active={active && section === 'support'} />}
     </div>
   );
 }

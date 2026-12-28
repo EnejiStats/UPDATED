@@ -108,6 +108,16 @@ export interface Contract extends Dict {
   created_at?: string;
 }
 
+/** GET /content-manager/club-contracts → contracts[] */
+export interface ClubContract {
+  contract_id: string; club_id: string; club_name: string; club_logo: string; title: string; start_date: string; end_date: string;
+  status: string; termination_reason?: string; starts_later?: boolean;
+}
+/** GET /content-manager/search-clubs → clubs[] */
+export interface ClubOption {
+  club_id: string; club_name: string; logo_url: string; category: string; state: string; country: string; agreement: 'none' | 'pending' | 'active' | 'taken';
+}
+
 export interface CmNotification extends Dict {
   _id?: string;
   id?: string;
@@ -147,7 +157,7 @@ export interface ManagedClub extends Dict {
   logo_url?: string;
   category?: string;
   jersey_color?: string;
-  players: { player_id: string; name: string; position?: string; photo_url?: string }[];
+  players: { player_id: string; name: string; position?: string; photo_url?: string; managed?: boolean }[];
 }
 
 /** GET /content-manager/search-players → players[] */

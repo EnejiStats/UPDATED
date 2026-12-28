@@ -2350,6 +2350,16 @@ async def adjust_token_wallet(collection: Any, selector: Dict[str, Any], *, bala
     return await collection.update_one(query, update)
 
 
+async def charge_wallet_once(collection: Any, wallet_id: Any, tokens: int, key: str, *, keep: int = 0) -> bool:
+    """Take ``tokens`` from one wallet at most once per ``key``; ``keep`` tokens must stay behind.
+    The wallet records the key in the same write, so a repeat returns True without a second debit."""
+    result = await collection.update_one(
+        {"_id": wallet_id, "paid_keys": {"$ne": key}, "balance": {"$gte": tokens + keep}},
+        {"$inc": {"balance": -tokens}, "$addToSet": {"paid_keys": key},
+         "$set": {"updated_at": datetime.now(timezone.utc)}})
+    return bool(result.modified_count) or bool(await collection.find_one({"_id": wallet_id, "paid_keys": key}))
+
+
 async def write_token_ledger(collection: Any, *, key: str, entity: str, owner_id: str, tokens: int,
                              kind: str, description: str, reference: str) -> bool:
     """Write one ledger entry per ``key``, however often it is called.

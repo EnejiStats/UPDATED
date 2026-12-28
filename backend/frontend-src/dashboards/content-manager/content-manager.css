@@ -391,3 +391,9 @@
 .pd-core .cm-card-frame { display: flex; justify-content: center; margin-top: .85rem; padding: .85rem; border-radius: 12px; background: repeating-conic-gradient(#f1f5f9 0% 25%, #fff 0% 50%) 50% / 22px 22px; }
 .pd-core .cm-card-frame canvas { width: min(100%, 380px); height: auto; border-radius: 14px; box-shadow: 0 14px 34px rgba(2, 6, 23, .28); }
 .pd-core .cm-card-frame[aria-busy="true"] canvas { opacity: .6; }
+.pd-core .cm-club-options { display: grid; gap: .4rem; margin-top: .6rem; max-height: 50vh; overflow-y: auto; }
+.pd-core .cm-club-options button { display: flex; align-items: center; gap: .7rem; width: 100%; padding: .55rem .7rem; border: 1px solid #e2e8f0; border-radius: 9px; background: #fff; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pd-core .cm-club-options button:hover:not(:disabled) { border-color: var(--primary); }
+.pd-core .cm-club-options button:disabled { cursor: not-allowed; background: #f8fafc; }
+.pd-core .cm-club-options span { flex: 1; display: flex; flex-direction: column; min-width: 0; font-size: .85rem; }
+.pd-core .cm-club-options small, .pd-core .cm-club-options em { font-size: .74rem; font-style: normal; color: #64748b; }

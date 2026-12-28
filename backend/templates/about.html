@@ -184,6 +184,7 @@
           <nav class="nav-desktop">
             <a href="/">Home</a>
             <a href="/about.html" class="active">About</a>
+            <a href="/livescore">Livescore</a>
             <div class="dropdown">
               <a href="#">Stats Area <i class="fas fa-chevron-down" style="font-size:0.65rem"/></a>
               <div class="dropdown-menu">
@@ -204,9 +205,9 @@
           <div class="mobile-nav-top">
             <${Logo}/><button class="close-btn" onClick=${()=>setOpen(false)}><i class="fas fa-times"/></button>
           </div>
-          ${['/','/about.html','/browse.html','/leaderboard.html','/competitions.html','/pricing.html','/contact.html','/register.html'].map((href,i)=>{
-            const labels=['Home','About','Browse','Leaderboard','Competitions & Trials','Pricing','Contact','Register / Sign In'];
-            return html`<a key=${i} href=${href} onClick=${()=>setOpen(false)} style=${i===7?'color:var(--gold);font-weight:700':''}>${labels[i]}</a>`;
+          ${['/','/about.html','/livescore','/browse.html','/leaderboard.html','/competitions.html','/pricing.html','/contact.html','/register.html'].map((href,i)=>{
+            const labels=['Home','About','Livescore','Browse','Leaderboard','Competitions & Trials','Pricing','Contact','Register / Sign In'];
+            return html`<a key=${i} href=${href} onClick=${()=>setOpen(false)} style=${i===8?'color:var(--gold);font-weight:700':''}>${labels[i]}</a>`;
           })}
         </div>
       </header>`;
@@ -229,7 +230,7 @@
         <div class="footer-col">
           <h4>Quick Links</h4>
           <ul>
-            <li><a href="/">Home</a></li><li><a href="/about.html">About</a></li>
+            <li><a href="/">Home</a></li><li><a href="/about.html">About</a></li><li><a href="/livescore">Livescore</a></li>
             <li><a href="/pricing.html">Pricing</a></li><li><a href="/leaderboard.html">Leaderboard</a></li>
             <li><a href="/contact.html">Contact</a></li><li><a href="/register.html">Register</a></li>
           </ul>

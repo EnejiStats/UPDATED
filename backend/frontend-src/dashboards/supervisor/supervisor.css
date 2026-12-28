@@ -174,3 +174,13 @@
 
 .sv-core .sv-stale { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 8px; padding: .55rem .75rem; font-size: .78rem; margin-bottom: .75rem; }
 @keyframes sv-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+/* ── Player without a request ── */
+.sv-core .sv-toggle { display: flex; gap: .7rem; align-items: center; margin: .25rem 0 .9rem; cursor: pointer; }
+.sv-core .sv-toggle input { appearance: none; flex-shrink: 0; width: 42px; height: 24px; border-radius: 999px; background: #94a3b8; position: relative; cursor: pointer; transition: background .15s var(--ease); }
+.sv-core .sv-toggle input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s var(--ease); }
+.sv-core .sv-toggle input:checked { background: var(--primary); }
+.sv-core .sv-toggle input:checked::after { transform: translateX(18px); }
+.sv-core .sv-toggle input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.sv-core .sv-toggle span { display: flex; flex-direction: column; font-size: .84rem; }
+.sv-core .sv-toggle small { font-size: .75rem; color: var(--text-light); }

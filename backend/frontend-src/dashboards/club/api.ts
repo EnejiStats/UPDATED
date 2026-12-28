@@ -8,7 +8,7 @@
  */
 import type {
   DeletionState,
-  Achievement, AuthUser, BootstrapContext, Club, ClubNotification, ClubPhoto, ClubProfileUpdate, Competition, Dict,
+  Achievement, AuthUser, BootstrapContext, Club, ClubNotification, ClubPhoto, ClubProfileUpdate, Competition, ContentManagerAgreement, Dict,
   ManagementPerson, MatchRecord, SquadPlayer, SupportMessage, SupportTicket, TokenPackage, TokenWallet, Transaction,
 } from './types';
 
@@ -170,6 +170,10 @@ export const clubApi = {
   markNotificationRead: (uid: string, id: string) => apiCall<Dict>(`${club(uid)}/notifications/${enc(id)}/read`, { method: 'PATCH' }),
   markAllNotificationsRead: (uid: string) => apiCall<Dict>(`${club(uid)}/notifications/read-all`, { method: 'PATCH' }),
   deleteNotification: (uid: string, id: string) => apiCall<Dict>(`${club(uid)}/notifications/${enc(id)}`, { method: 'DELETE' }),
+
+  contentManagers: (uid: string, signal?: AbortSignal) => apiCall<{ contracts: ContentManagerAgreement[] }>(`${club(uid)}/content-manager-contracts`, { signal }),
+  answerContentManager: (uid: string, contract_id: string, action: 'accept' | 'decline', code: string) => apiCall<Dict>(`${club(uid)}/content-manager-contracts/respond`, jsonBody('POST', { contract_id, action, code })),
+  endContentManager: (uid: string, contractId: string, reason: string) => apiCall<Dict>(`${club(uid)}/content-manager-contracts/${enc(contractId)}/terminate`, jsonBody('POST', { reason })),
 
   statsRequests: (uid: string, signal?: AbortSignal) => apiCall<Dict>(`${club(uid)}/stats-requests`, { signal }),
   matchRequestsSent: (uid: string, signal?: AbortSignal) => apiCall<Dict>(`${club(uid)}/match-requests/sent`, { signal }),

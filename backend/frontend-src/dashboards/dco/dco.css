@@ -296,3 +296,12 @@ body.modal-open { overflow: hidden; }
   .dc-core .dc-asg__fixture { min-width: 0; }
   .dc-core .dc-sheets, .dc-core .dc-filters { grid-template-columns: 1fr; }
 }
+
+/* ── Account ── */
+.dc-core .dc-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 1rem; align-items: start; }
+.dc-core .dc-narrow { max-width: 620px; }
+.dc-core .dc-profile-photo { display: flex; align-items: center; gap: .9rem; margin-bottom: .9rem; }
+.dc-core .dc-profile-photo .dc-avatar { width: 84px; height: 84px; }
+.dc-core .dc-error { font-size: .8rem; color: #b91c1c; font-weight: 600; margin-bottom: .5rem; }
+.dc-core .dc-history-row { display: flex; align-items: center; gap: .75rem; padding: .7rem 0; border-top: 1px solid var(--border); font-size: .82rem; }
+.dc-core .dc-history-row > span:first-child { flex: 1; display: flex; flex-direction: column; }

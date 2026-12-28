@@ -3778,6 +3778,9 @@ async def _release_declined_request(assignment_id: str, dco_id: str) -> None:
                ("request_reference_id", "player_request_id", "reference_id") if key in row}
     if renames:
         await dco_assignments_collection.update_one({"_id": row["_id"]}, {"$rename": renames})
+    if doc.get("supervisor_grant"):     # not a paid request: it closes, and the supervisor may choose again
+        import supervisor_stats_grants
+        await supervisor_stats_grants.void(doc["_id"], str(row.get("reason") or "Declined by the officer"))
 
 
 @router.post("/api/dco/decline-assignment")
@@ -4088,6 +4091,11 @@ async def submit_widget_stats(id: str, request: Request, payload: WidgetSubmitRe
             for event in events:
                 event["assignment_id"] = event.get("assignment_id") or profile.get("assignment_id")
                 event["match_id"] = event.get("match_id") or match.get("match_id") or assignment_id or None
+        # Statistics a supervisor gave to a player stay hidden until that player has paid for them.
+        import supervisor_stats_grants
+        await supervisor_stats_grants.stamp_holds(
+            [profile for profile, _events in normalised_players], assignment_ids,
+            str((linked_assignment or {}).get("match_id") or match.get("match_id") or ""))
         score_values = [
             float(profile.get("performance_score") or 0)
             for profile, _events in normalised_players

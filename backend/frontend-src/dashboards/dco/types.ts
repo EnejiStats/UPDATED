@@ -5,7 +5,7 @@ export interface BootstrapContext { dashboard: string; apiBase: string; loginUrl
 export type ToastType = 'info' | 'success' | 'error' | 'warning';
 export type ToastFn = (message: string, type?: ToastType, durationMs?: number) => void;
 
-export type TabId = 'overview' | 'assignments' | 'tracker' | 'registration' | 'finance' | 'notifications' | 'support';
+export type TabId = 'overview' | 'assignments' | 'tracker' | 'registration' | 'finance' | 'account' | 'notifications' | 'support';
 
 export interface AuthUser extends Dict { role: string; user_id?: string; dco_id?: string; _id?: string; }
 

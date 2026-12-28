@@ -1906,7 +1906,7 @@ async def get_public_match_report(
     # report can narrate goals, cards and substitutions without creating data.
     if source == "submission" and record.get("_id") is not None and stat_submission_players_collection is not None and stat_events_collection is not None:
         try:
-            player_rows = await stat_submission_players_collection.find({"submission_id": record.get("_id")}).limit(100).to_list(length=100)
+            player_rows = await stat_submission_players_collection.find({"submission_id": record.get("_id"), "payment_hold": {"$ne": True}}).limit(100).to_list(length=100)
             row_ids = [row.get("_id") for row in player_rows if row.get("_id") is not None]
             player_by_row = {str(row.get("_id")): row for row in player_rows}
             if row_ids:
@@ -2122,7 +2122,7 @@ async def _load_public_player_matches(
             and stat_submission_players_collection is not None
             and stat_events_collection is not None):
         rows = await stat_submission_players_collection.find(
-            {"player_id": {"$in": ids}}
+            {"player_id": {"$in": ids}, "payment_hold": {"$ne": True}}      # locked until the player pays
         ).sort("player_order", 1).limit(max(1, limit * 3)).to_list(
             length=max(1, limit * 3)
         )

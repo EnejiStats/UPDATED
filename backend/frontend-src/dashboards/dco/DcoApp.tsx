@@ -27,6 +27,7 @@ const TABS: TabDef[] = [
   { id: 'registration', label: 'Registration', icon: 'fa-user-plus', load: () => import('./tabs/RegistrationTab') },
   { id: 'finance', label: 'Finance & Activity', icon: 'fa-wallet', load: () => import('./tabs/FinanceTab') },
   { id: 'notifications', label: 'Notifications', icon: 'fa-bell', load: () => import('./tabs/NotificationsTab') },
+  { id: 'account', label: 'Account', icon: 'fa-user-gear', load: () => import('./tabs/AccountTab') },
   { id: 'support', label: 'Support', icon: 'fa-headset', load: () => import('./tabs/SupportTab') },
 ];
 const TAB_IDS = TABS.map((tab) => tab.id);

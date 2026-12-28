@@ -22,6 +22,7 @@ from fastapi import HTTPException, Request
 
 import geo_presence
 import live_match_service as live
+import supervisor_stats_grants as grants
 from stats_request_alignment import RELEASED_STATUSES, hydrate_stats_rows, kickoff_datetime
 
 _database = None
@@ -879,7 +880,7 @@ async def _overlap(dco_ids: set, match: dict) -> Optional[str]:
     return None
 
 
-async def match_detail(aliases: set, match_id: str) -> dict:
+async def match_detail(aliases: set, match_id: str, sid: str = "") -> dict:
     work, _ = await supervised_work(aliases)
     match = await my_match(aliases, match_id, work)
     card = match_card(match)
@@ -990,6 +991,7 @@ async def match_detail(aliases: set, match_id: str) -> dict:
             "available": not covered and match_card(match)["tracking"].lower() not in ("", "none", "no_tracking"),
         },
         "limits": {"players_per_officer": MAX_PLAYERS_PER_DCO, "officers_per_match": MAX_ACTIVE_PER_MATCH},
+        "give_stats": await grant_options(sid, match, players, closed),
     }
 
 
@@ -1146,6 +1148,132 @@ async def assign(request: Request, sid: str, aliases: set, match_id: str, dco_id
     await notify("admin", "admin", "Officer Assigned by Supervisor",
                  f"{person_name(doc)} was assigned to {listed} in {fixture_label(card)}.", "assignment_created", key, {"match_id": mid})
     return {"success": True, "assigned": created}
+
+
+async def _club_members(match: dict) -> List[dict]:
+    """Registered players of the two clubs, with the side they play on."""
+    found = []
+    for side in ("home", "away"):
+        club_id = first(match, f"{side}_club_id", f"{side}_team_id")
+        if not club_id:
+            continue
+        rows = await db("players").find({"$or": [{"club_id": club_id}, {"current_club_id": club_id}]}).limit(150).to_list(length=150)
+        found += [{**row, "_side": side} for row in rows]
+    return found
+
+
+async def grant_options(sid: str, match: dict, players: Dict[str, dict], closed: str) -> dict:
+    """What the "give stats" panel offers: this match's single slot, and who can receive it."""
+    mid = match_key(match)
+    await grants.expire_stale()
+    used = await grants.slot_holder(sid, mid)
+    people = {}
+    for doc in await _club_members(match):
+        pid = first(doc, "player_id")
+        if pid:
+            people[pid] = {"player_id": pid, "name": person_name(doc) or pid, "jersey_number": first(doc, "jersey_number"),
+                           "position": first(doc, "preferred_position", "position"), "side": doc["_side"],
+                           "club": first(doc, "current_club", "club_name", "club") or match_card(match)[f"{doc['_side']}_team"], "doc": doc}
+    missing = [pid for pid in players if pid not in people]
+    for doc in await db("players").find({"player_id": {"$in": missing}}).to_list(length=300):
+        pid = first(doc, "player_id")
+        people[pid] = {**{k: players[pid][k] for k in ("player_id", "name", "jersey_number", "position", "side", "club")}, "doc": doc}
+    owing = await grants.outstanding(list(people))
+    candidates = []
+    for pid, person in people.items():
+        listed = players.get(pid) or {}
+        if listed.get("requested") or listed.get("dco_id"):
+            continue        # a request or an officer already covers this player
+        doc = person.pop("doc")
+        try:
+            plain, heat = grants.price(doc, False), grants.price(doc, True)
+        except HTTPException:
+            continue        # a level without a price cannot be charged
+        candidates.append({**person, "lineup": listed.get("lineup") or "", "level": plain["level"],
+                           "tokens": plain["tokens"], "tokens_with_heatmap": heat["tokens"],
+                           "blocked": grants.blocked_reason(owing[pid]) if pid in owing else ""})
+    candidates.sort(key=lambda p: (bool(p["blocked"]), not p["lineup"], p["side"] != "home", p["name"]))
+    return {"limit": 1, "closed": closed, "candidates": candidates,
+            "used": None if not used else {"player_name": first(used, "player_name"), "status": first(used, "grant_status"),
+                                           "tokens": int(used.get("grant_tokens") or 0), "heatmap": bool(used.get("heatmap"))}}
+
+
+async def give_stats(request: Request, sid: str, aliases: set, supervisor_name: str, match_id: str, dco_id: str,
+                     player_id: str, heatmap: bool, notes: str) -> dict:
+    """Track one player who has no stats request, through the admin's own assignment rules.
+    One per supervisor per match, and none while the player still has one to pay for."""
+    import admin_dashboard_routes as admin
+    from stats_request_alignment import player_profile_fields
+
+    match = await my_match(aliases, match_id)
+    _refuse_closed(match)
+    card = match_card(match)
+    mid = card["match_id"]
+    kickoff = aware(card["kickoff"])
+    if not kickoff:
+        raise HTTPException(status_code=409, detail="This match has no kickoff time yet, so no one can be assigned")
+    doc, oid, ids = await _usable_officer(sid, aliases, dco_id)
+    await grants.expire_stale()
+    if await grants.slot_holder(sid, mid):
+        raise grants.slot_error()
+    player = await db("players").find_one({"player_id": player_id}) if player_id else None
+    if not player:
+        raise HTTPException(status_code=404, detail="Player not found")
+    name = person_name(player) or player_id
+    owing = (await grants.outstanding([player_id])).get(player_id)
+    if owing:
+        raise grants.player_error(name, owing)
+    detail = await match_detail(aliases, mid, sid)
+    chosen = next((c for c in detail["give_stats"]["candidates"] if c["player_id"] == player_id), None)
+    if not chosen:
+        raise HTTPException(status_code=409, detail="Choose a player of this match who has no stats request and no officer")
+
+    held = [r for r in await db("dco_assignments").find({"match_id": mid}).limit(500).to_list(length=500)
+            if first(r, "status").lower() not in VOID]
+    mine = [r for r in held if first(r, "assigned_dco_id", "dco_id") in ids]
+    if any(first(r, "entity_type").lower() != "player" for r in mine):
+        raise HTTPException(status_code=409, detail="This officer is tracking the whole match and cannot also take players")
+    if len(mine) >= MAX_PLAYERS_PER_DCO:
+        raise HTTPException(status_code=409, detail="An officer can take at most 3 players of one match")
+    await recruit(sid, aliases, mid, oid, False)
+
+    side = chosen["side"]
+    profile = player_profile_fields(player)
+    row = {
+        "reference_id": f"SG-{secrets.token_hex(6).upper()}", "player_id": player_id,
+        "player_user_id": first(player, "user_id") or player_id, "player_name": name,
+        "player_position": profile["player_position"], "player_category": profile["player_category"],
+        "jersey_number": chosen["jersey_number"], "club_id": first(player, "club_id", "current_club_id") or first(match, f"{side}_club_id"),
+        "club_name": chosen["club"], "player_represents": side or "home", "entity_type": "player", "request_type": "player",
+        "requester_type": "player", "tracking_type": "player_only", "submitted_by_role": "supervisor", "submitted_by": sid,
+        "submitted_via": "supervisor_dashboard", "requested_by_type": "supervisor", "requested_by_id": sid,
+        "requested_by_name": supervisor_name, "match_id": mid, "match_date": card["match_date"], "match_time": card["match_time"],
+        "match_timezone": first(match, "match_timezone") or "Africa/Lagos", "kickoff_at": kickoff,
+        "match_type": first(match, "match_type"), "competition": card["competition"], "notes": notes,
+        "home_team": card["home_team"], "away_team": card["away_team"],
+        "home_club_id": first(match, "home_club_id", "home_team_id"), "away_club_id": first(match, "away_club_id", "away_team_id"),
+        "venue_name": card["venue"], "venue_state": card["venue_state"], "venue_lga": card["venue_lga"], "venue_country": card["venue_country"],
+        **{key: match[key] for key in ("venue_id", "venue_address", "venue_detailed_address", "venue_country_code", "venue_city",
+                                       "venue_type", "venue_capacity", "venue_gps_lat", "venue_gps_lng") if match.get(key) not in (None, "")},
+    }
+    row = await grants.create(row, supervisor_id=sid, player=player, heatmap=heatmap)
+    try:
+        await admin._create_assignment(
+            admin.AssignmentBody(stats_request_id=str(row["_id"]), assigned_dco_id=oid, assigned_supervisor_id=sid,
+                                 notes=notes or None),
+            request, notify=False, actor={"admin_id": sid})
+    except Exception:
+        await grants.discard(row)
+        raise
+    await _join_team(sid, doc)
+    label = fixture_label(card)
+    key = f"sup-give:{row['reference_id']}"
+    await notify(oid, "dco", "New Assignment", f"Track {name} in {label}{' with a heatmap' if heatmap else ''}.",
+                 "match_dco_assigned", key, {"match_id": mid})
+    await notify("admin", "admin", "Stats Given by Supervisor",
+                 f"{supervisor_name or 'A supervisor'} assigned {person_name(doc)} to {name} in {label}. "
+                 f"The player pays {row['grant_tokens']} token(s) to see the stats.", "assignment_created", key, {"match_id": mid})
+    return {"success": True, "assigned": 1, "tokens": row["grant_tokens"], "player_name": name, "reference_id": row["reference_id"]}
 
 
 async def withdraw(sid: str, aliases: set, assignment_id: str) -> dict:

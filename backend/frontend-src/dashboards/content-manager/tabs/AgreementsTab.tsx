@@ -1,4 +1,4 @@
-/** AgreementsTab — content management agreements with players: pending, active and closed. */
+/** AgreementsTab — content management agreements with clubs (ClubAgreements) and players: pending, active and closed. */
 import { useMemo, useState } from 'preact/hooks';
 import { ApiError, cmApi } from '../api';
 import Avatar from '../components/Avatar';
@@ -7,6 +7,7 @@ import EmptyState from '../components/EmptyState';
 import SubTabs from '../components/SubTabs';
 import { daysUntil, fmtDate, lc, plural, statusTone, titleCase } from '../lib/format';
 import { useDashboard } from '../state/useContentManager';
+import ClubAgreements from './ClubAgreements';
 import type { Contract } from '../types';
 
 type View = 'all' | 'active' | 'pending' | 'closed';
@@ -15,6 +16,7 @@ const bucket = (c: Contract): Exclude<View, 'all'> => (lc(c.status) === 'active'
 export default function AgreementsTab() {
   const { data, failed, reload, toast, goTab, requestStats, openReport } = useDashboard();
   const { contracts, players } = data;
+  const [kind, setKind] = useState<'players' | 'clubs'>('players');
   const [view, setView] = useState<View>('all');
   const [target, setTarget] = useState<Contract | null>(null);
   const [busy, setBusy] = useState(false);
@@ -41,8 +43,14 @@ export default function AgreementsTab() {
     } finally { setBusy(false); }
   };
 
+  const kinds = <SubTabs label="Agreement type" active={kind} onChange={setKind} items={[
+    { id: 'players', label: 'Players', icon: 'fa-user' }, { id: 'clubs', label: 'Clubs', icon: 'fa-shield-halved' },
+  ]} />;
+  if (kind === 'clubs') return <div>{kinds}<ClubAgreements /></div>;
+
   return (
     <div>
+      {kinds}
       {target ? (
         bucket(target) === 'pending'
           ? <ConfirmDialog title="Withdraw this request?" icon="fa-rotate-left" danger busy={busy} confirmLabel="Yes, withdraw"

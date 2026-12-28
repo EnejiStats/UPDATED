@@ -71,6 +71,16 @@ export interface MatchDetail {
   assignments: WorkRow[];
   team_request: { waiting: boolean; exists: boolean; covered_by: string; available: boolean };
   limits: { players_per_officer: number; officers_per_match: number };
+  give_stats: GiveStatsInfo;
+}
+/** One player per match may be tracked without a stats request; the player pays before seeing the statistics. */
+export interface GiveStatsInfo {
+  limit: number; closed: string;
+  used: { player_name: string; status: string; tokens: number; heatmap: boolean } | null;
+  candidates: {
+    player_id: string; name: string; jersey_number: string; position: string; side: string; club: string; lineup: string; level: string;
+    tokens: number; tokens_with_heatmap: number; blocked: string;
+  }[];
 }
 
 export interface SubmissionPlayer { player_id: string; name: string; position: string; jersey_number: string; club: string; level: string; minutes: number | null; metrics: Record<string, number>; }

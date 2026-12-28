@@ -146,6 +146,13 @@ export interface AgentContract extends Dict {
   created_at?: string;
 }
 
+/** Statistics a supervisor had tracked, locked until the player pays (GET /player/{uid}/stats/dues). */
+export interface StatsDue {
+  reference_id: string; match_id: string; home_team: string; away_team: string; match_date: string; status: 'submitted' | 'owed';
+  tokens: number; level: string; heatmap: boolean; supervisor_name: string; short_by: number;
+}
+export interface StatsDues { dues: StatsDue[]; available: number; auto_charge: boolean; }
+
 export interface ContentManagerContract extends Dict {
   contract_id: string;
   manager_name?: string;

@@ -1,28 +1,28 @@
 {
-  "_ConfirmDialog-BeBSjmjq.js": {
-    "file": "dashboards/player/ConfirmDialog-BeBSjmjq.js",
+  "_ConfirmDialog-B4zholpL.js": {
+    "file": "dashboards/player/ConfirmDialog-B4zholpL.js",
     "name": "ConfirmDialog",
     "imports": [
       "frontend-src/dashboards/player/index.tsx"
     ]
   },
-  "_Contracts-DNaHaCqR.js": {
-    "file": "dashboards/player/Contracts-DNaHaCqR.js",
+  "_Contracts-uKk8paZf.js": {
+    "file": "dashboards/player/Contracts-uKk8paZf.js",
     "name": "Contracts",
     "imports": [
       "frontend-src/dashboards/player/index.tsx",
-      "_ConfirmDialog-BeBSjmjq.js"
+      "_ConfirmDialog-B4zholpL.js"
     ]
   },
-  "_MatrixCard-CLhexXPS.js": {
-    "file": "dashboards/player/MatrixCard-CLhexXPS.js",
+  "_MatrixCard-DD7IhtXm.js": {
+    "file": "dashboards/player/MatrixCard-DD7IhtXm.js",
     "name": "MatrixCard",
     "imports": [
       "frontend-src/dashboards/player/index.tsx"
     ]
   },
   "frontend-src/dashboards/player/components/PaymentWizard.tsx": {
-    "file": "dashboards/player/PaymentWizard-BfsM06kK.js",
+    "file": "dashboards/player/PaymentWizard-C129mKxb.js",
     "name": "PaymentWizard",
     "src": "frontend-src/dashboards/player/components/PaymentWizard.tsx",
     "isDynamicEntry": true,
@@ -34,7 +34,7 @@
     ]
   },
   "frontend-src/dashboards/player/index.tsx": {
-    "file": "dashboards/player/player-20YKhIfZ.js",
+    "file": "dashboards/player/player-DNFYjNx0.js",
     "name": "player",
     "src": "frontend-src/dashboards/player/index.tsx",
     "isEntry": true,
@@ -49,66 +49,66 @@
       "frontend-src/dashboards/player/components/PaymentWizard.tsx"
     ],
     "css": [
-      "dashboards/player/player-DN39nfzm.css"
+      "dashboards/player/player-D8DT48Oc.css"
     ]
   },
   "frontend-src/dashboards/player/tabs/AccountTab.tsx": {
-    "file": "dashboards/player/AccountTab-DvN5JReY.js",
+    "file": "dashboards/player/AccountTab-C-NhDuf_.js",
     "name": "AccountTab",
     "src": "frontend-src/dashboards/player/tabs/AccountTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/player/index.tsx",
-      "_ConfirmDialog-BeBSjmjq.js"
+      "_ConfirmDialog-B4zholpL.js"
     ]
   },
   "frontend-src/dashboards/player/tabs/CareerTab.tsx": {
-    "file": "dashboards/player/CareerTab-nD0y9he4.js",
+    "file": "dashboards/player/CareerTab-B8MIBrKI.js",
     "name": "CareerTab",
     "src": "frontend-src/dashboards/player/tabs/CareerTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/player/index.tsx",
-      "_Contracts-DNaHaCqR.js",
-      "_ConfirmDialog-BeBSjmjq.js"
+      "_Contracts-uKk8paZf.js",
+      "_ConfirmDialog-B4zholpL.js"
     ]
   },
   "frontend-src/dashboards/player/tabs/MatchCentreTab.tsx": {
-    "file": "dashboards/player/MatchCentreTab-DFT19F5n.js",
+    "file": "dashboards/player/MatchCentreTab-C5_F0GKR.js",
     "name": "MatchCentreTab",
     "src": "frontend-src/dashboards/player/tabs/MatchCentreTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/player/index.tsx",
-      "_MatrixCard-CLhexXPS.js"
+      "_MatrixCard-DD7IhtXm.js"
     ],
     "css": [
       "dashboards/player/MatchCentreTab-mQD8iPzK.css"
     ]
   },
   "frontend-src/dashboards/player/tabs/NotificationsTab.tsx": {
-    "file": "dashboards/player/NotificationsTab-RVW2OMyg.js",
+    "file": "dashboards/player/NotificationsTab-uxUusnEv.js",
     "name": "NotificationsTab",
     "src": "frontend-src/dashboards/player/tabs/NotificationsTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/player/index.tsx",
-      "_Contracts-DNaHaCqR.js",
-      "_ConfirmDialog-BeBSjmjq.js"
+      "_Contracts-uKk8paZf.js",
+      "_ConfirmDialog-B4zholpL.js"
     ]
   },
   "frontend-src/dashboards/player/tabs/ProfileTab.tsx": {
-    "file": "dashboards/player/ProfileTab-CZvQRM0t.js",
+    "file": "dashboards/player/ProfileTab-C1N7NbS9.js",
     "name": "ProfileTab",
     "src": "frontend-src/dashboards/player/tabs/ProfileTab.tsx",
     "isDynamicEntry": true,
     "imports": [
       "frontend-src/dashboards/player/index.tsx",
-      "_MatrixCard-CLhexXPS.js"
+      "_MatrixCard-DD7IhtXm.js"
     ]
   },
   "frontend-src/dashboards/player/tabs/StatsTab.tsx": {
-    "file": "dashboards/player/StatsTab--qVRWEn2.js",
+    "file": "dashboards/player/StatsTab-Dy-Z0DjO.js",
     "name": "StatsTab",
     "src": "frontend-src/dashboards/player/tabs/StatsTab.tsx",
     "isDynamicEntry": true,
@@ -120,7 +120,7 @@
     ]
   },
   "frontend-src/dashboards/player/tabs/TokensTab.tsx": {
-    "file": "dashboards/player/TokensTab-UOajHlgr.js",
+    "file": "dashboards/player/TokensTab-BGuzZIIV.js",
     "name": "TokensTab",
     "src": "frontend-src/dashboards/player/tabs/TokensTab.tsx",
     "isDynamicEntry": true,
